@@ -11,8 +11,10 @@ struct LyricsSelection {
     var offsets: [Double]?
     /// Fragment length in seconds: until the next line starts (last line held ≤ 5 s).
     var duration: Double?
+    /// Translation of each line (same order as `lines`), when translating is on.
+    var translations: [String?]?
 
-    static let maxVideoDuration: Double = 20
+    static let maxVideoDuration: Double = 35
     var canAnimate: Bool { offsets != nil && (duration ?? .infinity) <= Self.maxVideoDuration }
 }
 
@@ -27,6 +29,9 @@ struct LyricsView: View {
     /// Selected lines are always one contiguous block (line ids are indices).
     @State private var selected: ClosedRange<Int>?
     @State private var rejectTick = 0
+    @AppStorage(EstimatedWords.settingKey) private var estimateWords = true
+    @AppStorage(LyricsTranslation.settingKey) private var translate = false
+    @State private var translation = LyricsTranslation()
 
     static let maxSelection = 6
 
@@ -39,9 +44,9 @@ struct LyricsView: View {
             VStack(spacing: 10) {
                 Image(systemName: "quote.bubble").font(.largeTitle)
                 Text("Esta canción no tiene letra").font(.headline)
-                Text(AppSettings.lrclibEnabled || AppSettings.neteaseEnabled
+                Text(AppSettings.lrclibEnabled
                      ? "No se encontró en tu servidor ni en las bases de letras. Puedes agregar un archivo .lrc con el mismo nombre que la canción en Jellyfin."
-                     : "Agrega un archivo .lrc con el mismo nombre que la canción en tu servidor Jellyfin, o activa LRCLIB/NetEase en Ajustes.")
+                     : "Agrega un archivo .lrc con el mismo nombre que la canción en tu servidor Jellyfin, o activa LRCLIB en Ajustes.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .opacity(0.6)
@@ -53,11 +58,16 @@ struct LyricsView: View {
 
     private func content(_ lyrics: Lyrics) -> some View {
         let current = selecting ? nil : lyrics.currentIndex(at: player.currentTime)
+        let translated = translate && !selecting && translation.key == LyricsTranslation.key(for: lyrics)
+            ? translation.lines : [:]
         return ScrollViewReader { proxy in
             ScrollView(showsIndicators: false) {
                 VStack(alignment: .leading, spacing: selecting ? 8 : 22) {
                     ForEach(lyrics.lines) { line in
-                        lineView(line, isCurrent: line.id == current, synced: lyrics.isSynced)
+                        lineView(line, isCurrent: line.id == current, synced: lyrics.isSynced,
+                                 nextStart: lyrics.lines.indices.contains(line.id + 1)
+                                     ? lyrics.lines[line.id + 1].start : nil,
+                                 translation: translated[line.id])
                             .id(line.id)
                     }
                     if let source = lyrics.source, !selecting {
@@ -65,6 +75,11 @@ struct LyricsView: View {
                             .font(.caption.weight(.medium))
                             .opacity(0.5)
                             .padding(.top, 8)
+                    }
+                    if translate, !selecting, let note = translation.note {
+                        Text(note)
+                            .font(.caption.weight(.medium))
+                            .opacity(0.5)
                     }
                 }
                 .padding(.vertical, 40)
@@ -85,7 +100,27 @@ struct LyricsView: View {
             .onAppear {
                 if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3)) }
             }
+            .translatingLyrics(lyrics, enabled: translate, into: $translation)
             .overlay(alignment: .topTrailing) {
+              HStack(spacing: 8) {
+                if LyricsTranslation.isAvailable && !selecting {
+                    Button {
+                        withAnimation { translate.toggle() }
+                    } label: {
+                        Group {
+                            if translate && translation.busy {
+                                ProgressView().tint(.white).controlSize(.small)
+                            } else {
+                                Image(systemName: "translate")
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 34, height: 34)
+                        .background(.white.opacity(translate ? 0.35 : 0.15), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(translate ? "Ocultar traducción" : "Traducir letra")
+                }
                 // Enters selection mode; tapping again leaves it.
                 Button {
                     withAnimation {
@@ -100,6 +135,7 @@ struct LyricsView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(selecting ? "Salir de la selección" : "Seleccionar letra para compartir")
+              }
             }
             .safeAreaInset(edge: .bottom) {
                 if selecting && selected != nil {
@@ -115,13 +151,29 @@ struct LyricsView: View {
         }
     }
 
-    private func lineView(_ line: Lyrics.Line, isCurrent: Bool, synced: Bool) -> some View {
+    private func lineView(_ line: Lyrics.Line, isCurrent: Bool, synced: Bool, nextStart: TimeInterval?,
+                          translation: String?) -> some View {
         let isSelected = selected?.contains(line.id) ?? false
         let opacity: Double = selecting
             ? (isSelected ? 1 : (canReach(line) ? 0.4 : 0.2))
             : (synced ? (isCurrent ? 1 : 0.35) : 0.9)
-        return Text(line.text.isEmpty ? "♪" : line.text)
+        return VStack(alignment: .leading, spacing: 4) {
+            Group {
+                if isCurrent, !selecting,
+                   let words = line.words ?? (estimateWords ? EstimatedWords.make(for: line, nextStart: nextStart) : nil) {
+                    KaraokeLine(words: words, lineEnd: nextStart)
+                } else {
+                    Text(line.text.isEmpty ? "♪" : line.text)
+                }
+            }
             .font(.system(size: 28, weight: .bold))
+            if let translation {
+                Text(translation)
+                    .font(.system(size: 19, weight: .semibold))
+                    .opacity(0.65)
+                    .transition(.opacity)
+            }
+        }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.vertical, selecting ? 8 : 0)
             .padding(.horizontal, selecting ? 12 : 0)
@@ -193,6 +245,10 @@ struct LyricsView: View {
             let picked = lyrics.lines.filter { r.contains($0.id) && !$0.text.isEmpty }
             guard !picked.isEmpty else { return }
             var selection = LyricsSelection(lines: picked.map(\.text))
+            if translate, translation.key == LyricsTranslation.key(for: lyrics) {
+                let t = picked.map { translation.lines[$0.id] }
+                if t.contains(where: { $0 != nil }) { selection.translations = t }
+            }
             let starts = picked.compactMap(\.start)
             if lyrics.isSynced, starts.count == picked.count, let t0 = starts.first, let last = starts.last {
                 let next = lyrics.lines.dropFirst(r.upperBound + 1).first { $0.start != nil }?.start
@@ -219,15 +275,191 @@ struct LyricsView: View {
     }
 }
 
+/// Approximate word timings for lyrics synced only by line: the line's
+/// time is split among its words by their syllables (vowel groups), at a
+/// natural singing pace so a long instrumental gap after the line doesn't
+/// stretch it out.
+enum EstimatedWords {
+    static let settingKey = "lotta.lyrics.estimateWords"
+
+    static func make(for line: Lyrics.Line, nextStart: TimeInterval?) -> [Lyrics.Word]? {
+        guard let start = line.start else { return nil }
+        // Words keep their trailing space so they join back into the text.
+        var tokens: [String] = []
+        var cur = ""
+        for ch in line.text {
+            if ch == " ", !cur.isEmpty, cur.last != " " { cur.append(ch); continue }
+            if cur.last == " " { tokens.append(cur); cur = "" }
+            cur.append(ch)
+        }
+        if !cur.isEmpty { tokens.append(cur) }
+        guard tokens.count > 1 || (tokens.first?.count ?? 0) > 1 else { return nil }
+
+        let weights = tokens.map { weight(of: $0) }
+        let total = weights.reduce(0, +)
+        guard total > 0 else { return nil }
+        // ~4 syllables per second, a bit slower for short lines.
+        let natural = total * 0.25 + 0.3
+        let sung: TimeInterval
+        if let next = nextStart, next > start {
+            sung = min((next - start) * 0.92, natural * 1.5)
+        } else {
+            sung = natural
+        }
+
+        var words: [Lyrics.Word] = []
+        var t = start
+        for (tok, w) in zip(tokens, weights) {
+            let d = sung * w / total
+            words.append(Lyrics.Word(text: tok, start: t, end: t + d))
+            t += d
+        }
+        return words
+    }
+
+    /// Syllables (vowel groups), plus a little for length so long consonant
+    /// clusters count. Punctuation and spaces weigh nothing.
+    private static func weight(of word: String) -> Double {
+        let vowels = Set("aeiouyáéíóúüàèìòùâêîôûäëïöAEIOUYÁÉÍÓÚÜÀÈÌÒÙÂÊÎÔÛÄËÏÖ")
+        var syllables = 0, letters = 0, inVowel = false
+        for ch in word {
+            guard ch.isLetter || ch.isNumber else { inVowel = false; continue }
+            letters += 1
+            if vowels.contains(ch) {
+                if !inVowel { syllables += 1 }
+                inVowel = true
+            } else {
+                inVowel = false
+            }
+        }
+        guard letters > 0 else { return 0 }
+        return Double(max(syllables, 1)) + Double(letters) * 0.1
+    }
+}
+
+/// The line being sung, animated word by word following the song.
+struct KaraokeLine: View {
+    let words: [Lyrics.Word]
+    /// When the next line starts: end of the last word if it has none.
+    let lineEnd: TimeInterval?
+
+    @EnvironmentObject private var player: Player
+    /// Last time reported by the player and when, to move smoothly between
+    /// its updates (every 0.25 s).
+    @State private var anchor: (time: TimeInterval, date: Date) = (0, .distantPast)
+
+    private static let dim = 0.35
+
+    var body: some View {
+        TimelineView(.animation(paused: !player.isPlaying)) { ctx in
+            let t = player.isPlaying
+                ? anchor.time + min(max(ctx.date.timeIntervalSince(anchor.date), 0), 0.5)
+                : player.currentTime
+            text(at: t)
+        }
+        .onChange(of: player.currentTime, initial: true) { _, new in
+            anchor = (new, Date())
+        }
+    }
+
+    private func text(at t: TimeInterval) -> some View {
+        WordFlow {
+            ForEach(Array(words.enumerated()), id: \.offset) { i, w in
+                let end = w.end ?? (i + 1 < words.count ? words[i + 1].start : lineEnd) ?? w.start + 0.6
+                KaraokeWord(text: w.text, progress: min(max((t - w.start) / max(end - w.start, 0.05), 0), 1),
+                            duration: end - w.start, dim: Self.dim)
+            }
+        }
+    }
+}
+
+/// One word of the karaoke line: fills left to right with a soft edge while
+/// it's sung, rises a little as it starts, and long held words glow.
+private struct KaraokeWord: View {
+    let text: String
+    let progress: Double
+    let duration: TimeInterval
+    let dim: Double
+
+    private static let feather = 0.25
+
+    var body: some View {
+        // Ease-out lift during the first part of the word, then it stays up.
+        let rise = 1 - pow(1 - min(progress * 2.5, 1), 3)
+        // Glow only while a long word is being held.
+        let glow = duration > 1 && progress > 0 && progress < 1 ? sin(progress * .pi) : 0
+        // Gradient edge moves from just before the word to just after it.
+        let edge = -Self.feather + progress * (1 + 2 * Self.feather)
+        Text(text)
+            .foregroundStyle(.white.opacity(dim))
+            .overlay {
+                Text(text)
+                    .foregroundStyle(.white)
+                    .mask {
+                        LinearGradient(stops: [
+                            .init(color: .white, location: min(max(edge, 0), 1)),
+                            .init(color: .clear, location: min(max(edge + Self.feather, 0), 1)),
+                        ], startPoint: .leading, endPoint: .trailing)
+                    }
+            }
+            .shadow(color: .white.opacity(0.6 * glow), radius: 8 * glow)
+            .scaleEffect(1 + 0.04 * glow, anchor: .bottom)
+            .offset(y: -3 * rise)
+    }
+}
+
+/// Lays words out left to right, wrapping to a new row when one doesn't fit
+/// (each word carries its own trailing space, like `Text` would wrap).
+private struct WordFlow: Layout {
+    var lineSpacing: CGFloat = 2
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let rows = arrange(width: proposal.width ?? .infinity, subviews: subviews)
+        let width = rows.map { $0.width }.max() ?? 0
+        let height = rows.map(\.height).reduce(0, +) + lineSpacing * CGFloat(max(rows.count - 1, 0))
+        return CGSize(width: proposal.width ?? width, height: height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        var y = bounds.minY
+        for row in arrange(width: bounds.width, subviews: subviews) {
+            var x = bounds.minX
+            for i in row.items {
+                let size = subviews[i].sizeThatFits(.unspecified)
+                subviews[i].place(at: CGPoint(x: x, y: y), proposal: ProposedViewSize(size))
+                x += size.width
+            }
+            y += row.height + lineSpacing
+        }
+    }
+
+    private struct Row { var items: [Int] = []; var width: CGFloat = 0; var height: CGFloat = 0 }
+
+    private func arrange(width: CGFloat, subviews: Subviews) -> [Row] {
+        var rows: [Row] = [Row()]
+        for i in subviews.indices {
+            let size = subviews[i].sizeThatFits(.unspecified)
+            if !rows[rows.count - 1].items.isEmpty, rows[rows.count - 1].width + size.width > width {
+                rows.append(Row())
+            }
+            rows[rows.count - 1].items.append(i)
+            rows[rows.count - 1].width += size.width
+            rows[rows.count - 1].height = max(rows[rows.count - 1].height, size.height)
+        }
+        return rows
+    }
+}
+
 // MARK: - Share card
 
 enum CardStyle: String, CaseIterable, Identifiable {
-    case color, artwork, light, photo, video
+    case color, artwork, cover, light, photo, video
     var id: String { rawValue }
     var label: String {
         switch self {
         case .color: "Color"
         case .artwork: "Portada"
+        case .cover: "Álbum"
         case .light: "Claro"
         case .photo: "Foto"
         case .video: "Video"
@@ -235,6 +467,21 @@ enum CardStyle: String, CaseIterable, Identifiable {
     }
     /// Styles over the user's own media, where the card can be moved/resized.
     var isMedia: Bool { self == .photo || self == .video }
+    /// Styles where the card can be pinched to resize and dragged.
+    var isAdjustable: Bool { isMedia || self == .cover }
+}
+
+/// Which text a lyric card shows when the lyrics were translated.
+enum CardTranslation: String, CaseIterable, Identifiable {
+    case original, both, translated
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .original: "Original"
+        case .both: "Ambas"
+        case .translated: "Solo traducción"
+        }
+    }
 }
 
 /// What to draw: everything, or (for video export) only the card on a
@@ -249,6 +496,8 @@ struct LyricsCard: View {
     let title: String
     let artist: String
     let lines: [String]
+    /// Optional translation shown under each line (same order as `lines`).
+    var translations: [String?]? = nil
     let artwork: UIImage?
     let baseColor: UIColor
     let style: CardStyle
@@ -283,7 +532,7 @@ struct LyricsCard: View {
     private var cardColor: UIColor {
         switch style {
         case .color: baseColor.adjusted(brightness: 0.45...0.7, minSaturation: 0.4)
-        case .artwork, .photo, .video: .black
+        case .artwork, .cover, .photo, .video: .black
         case .light: UIColor(white: 0.97, alpha: 1)
         }
     }
@@ -291,7 +540,7 @@ struct LyricsCard: View {
     private var foreground: Color {
         switch style {
         case .light: .black
-        case .artwork, .photo, .video: .white
+        case .artwork, .cover, .photo, .video: .white
         case .color: cardColor.luminance > 0.62 ? .black : .white
         }
     }
@@ -331,7 +580,7 @@ struct LyricsCard: View {
 
     @ViewBuilder private var canvas: some View {
         switch style {
-        case .artwork:
+        case .artwork, .cover:
             ZStack {
                 if let artwork { FillImage(image: artwork, blur: 40 * s) }
                 Color.black.opacity(0.35)
@@ -368,17 +617,7 @@ struct LyricsCard: View {
                 }
             }
 
-            Group {
-                if singleLine {
-                    ZStack(alignment: .leading) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in lyricLine(line, i) }
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 4 * k) {
-                        ForEach(Array(lines.enumerated()), id: \.offset) { i, line in lyricLine(line, i) }
-                    }
-                }
-            }
+            lyricLines
             .font(.system(size: (singleLine || lines.count <= 4 ? 26 : 22) * k, weight: .heavy))
         }
         .foregroundStyle(foreground)
@@ -386,15 +625,72 @@ struct LyricsCard: View {
         .padding(22 * k)
     }
 
+    @ViewBuilder private var lyricLines: some View {
+        if singleLine {
+            ZStack(alignment: .leading) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in lyricLine(line, i) }
+            }
+        } else {
+            VStack(alignment: .leading, spacing: 4 * k) {
+                ForEach(Array(lines.enumerated()), id: \.offset) { i, line in lyricLine(line, i) }
+            }
+        }
+    }
+
+    private var hasTranslations: Bool { translations?.contains { $0 != nil } ?? false }
+
     private func lyricLine(_ line: String, _ i: Int) -> some View {
-        Text(line)
-            .lineSpacing(4 * k)
+        let translation = translations.flatMap { $0.indices.contains(i) ? $0[i] : nil }
+        return VStack(alignment: .leading, spacing: 2 * k) {
+            Text(line)
+                .lineSpacing(4 * k)
+            if let translation {
+                Text(translation)
+                    .font(.system(size: (singleLine || lines.count <= 4 ? 17 : 15) * k, weight: .semibold))
+                    .lineSpacing(2 * k)
+                    .opacity(0.7)
+            }
+        }
+            .padding(.bottom, hasTranslations && !singleLine && i < lines.count - 1 ? 6 * k : 0)
             .frame(maxWidth: .infinity, alignment: .leading)
             .fixedSize(horizontal: false, vertical: true)
             .opacity(lineOpacities.map { $0.indices.contains(i) ? $0[i] : 1 } ?? 1)
     }
 
-    private var card: some View {
+    @ViewBuilder private var card: some View {
+        if style == .cover { coverCard } else { boxCard }
+    }
+
+    /// "Álbum": the cover itself is the card; lyrics sit inside it, bottom-left,
+    /// over a dark gradient. Grows taller than square only if the text needs it.
+    private var coverCard: some View {
+        let side = width - 2 * sidePadding
+        return VStack(alignment: .leading, spacing: 14 * k) {
+            lyricLines
+                .font(.system(size: (singleLine || lines.count <= 4 ? 24 : 20) * k, weight: .heavy))
+            VStack(alignment: .leading, spacing: 1 * k) {
+                Text(title).font(.system(size: 13 * k, weight: .bold)).lineLimit(1)
+                Text(artist).font(.system(size: 12 * k, weight: .semibold)).opacity(0.75).lineLimit(1)
+            }
+        }
+        .foregroundStyle(.white)
+        .shadow(color: .black.opacity(0.35), radius: 4 * k, y: 1 * k)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(20 * k)
+        .frame(minHeight: side, alignment: .bottomLeading)
+        .background {
+            ZStack {
+                if let artwork { FillImage(image: artwork) } else { Color(uiColor: baseColor) }
+                LinearGradient(stops: [.init(color: .clear, location: 0.25),
+                                       .init(color: .black.opacity(0.75), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .clipShape(shape)
+        .shadow(color: .black.opacity(0.3), radius: 20 * k, y: 10 * k)
+    }
+
+    private var boxCard: some View {
         content
             .shadow(color: isGlass ? .black.opacity(0.35) : .clear, radius: 6 * k, y: 1 * k)
             .background {
@@ -444,6 +740,12 @@ struct LyricsShareView: View {
     let item: BaseItem
     let selection: LyricsSelection
     private var lines: [String] { selection.lines }
+    /// Lines drawn on the card: original, or the translation (falling back
+    /// to the original for lines that didn't change).
+    private var cardLines: [String] {
+        guard translationMode == .translated, let t = selection.translations else { return lines }
+        return lines.indices.map { (t.indices.contains($0) ? t[$0] : nil) ?? lines[$0] }
+    }
 
     @Environment(\.dismiss) private var dismiss
     @State private var style: CardStyle = .color
@@ -478,6 +780,7 @@ struct LyricsShareView: View {
     @State private var animated = false
     @State private var animationStart = Date()
     @State private var withSong = true
+    @State private var translationMode: CardTranslation = .both
     @State private var song: (url: URL, temporary: Bool)?
     @State private var exportPhase = "Creando video…"
     @State private var exportTask: Task<Void, Never>?
@@ -508,13 +811,14 @@ struct LyricsShareView: View {
         struct Key: Equatable {
             let style: CardStyle; let video: URL?; let videoStart: Double; let photo: Int?
             let scale: CGFloat; let offset: CGSize; let animated: Bool; let withSong: Bool
+            let translation: CardTranslation
         }
         let key: Key
         let url: URL
     }
 
     private var isMovable: Bool {
-        (style == .photo && photo != nil) || (style == .video && videoURL != nil)
+        (style == .photo && photo != nil) || (style == .video && videoURL != nil) || style == .cover
     }
 
     var body: some View {
@@ -528,7 +832,7 @@ struct LyricsShareView: View {
                     .gesture(cardGesture, including: isMovable ? .all : .subviews)
                     .sensoryFeedback(.impact(weight: .light, intensity: 0.8), trigger: snapCount)
                     .onTapGesture(count: 2) {
-                        guard style.isMedia else { return }
+                        guard style.isAdjustable else { return }
                         cardScale = 1
                         cardOffset = .zero
                         render()
@@ -545,7 +849,7 @@ struct LyricsShareView: View {
                             VideoTrimmer(url: videoURL, videoLength: videoLength, clipLength: clipLength,
                                          start: $videoStart) { committedStart = videoStart }
                         } else {
-                            Text(videoURL == nil ? "Si el video es largo, eliges qué parte usar"
+                            Text(videoURL == nil ? "Video o Live Photo · si el video es largo, eliges qué parte usar"
                                                  : "Pellizca para cambiar el tamaño · arrastra para moverla")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
@@ -554,13 +858,17 @@ struct LyricsShareView: View {
                             if loadingMedia {
                                 ProgressView()
                             } else {
-                                Label(videoURL == nil ? "Elegir video de la galería" : "Cambiar video",
+                                Label(videoURL == nil ? "Elegir video o Live Photo" : "Cambiar video",
                                       systemImage: "video")
                                     .font(.subheadline.weight(.medium))
                             }
                         }
                         .disabled(loadingMedia)
                     }
+                } else if style == .cover {
+                    Text("Pellizca para cambiar el tamaño · arrastra para moverla")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                 } else if style == .photo {
                     VStack(spacing: 6) {
                         if photo != nil {
@@ -574,6 +882,14 @@ struct LyricsShareView: View {
                                 .font(.subheadline.weight(.medium))
                         }
                     }
+                }
+
+                if selection.translations != nil {
+                    Picker("Traducción", selection: $translationMode) {
+                        ForEach(CardTranslation.allCases) { Text($0.label).tag($0) }
+                    }
+                    .pickerStyle(.segmented)
+                    .onChange(of: translationMode) { _, _ in render() }
                 }
 
                 if selection.offsets != nil { animationToggle }
@@ -628,7 +944,7 @@ struct LyricsShareView: View {
                 render()
             }
             .photosPicker(isPresented: $showPicker, selection: $photoItem,
-                          matching: pickingVideo ? .videos : .images)
+                          matching: pickingVideo ? .any(of: [.videos, .livePhotos]) : .images)
             .onChange(of: showPicker) { _, open in
                 guard !open else { return }
                 // Closed the picker without choosing anything → back to the previous look.
@@ -717,8 +1033,9 @@ struct LyricsShareView: View {
     /// Size/position only apply to photo/video styles; `live` adds the in-flight gesture.
     private func card(width: CGFloat, live: Bool = false, layer: CardLayer = .full,
                       liveGlass: Bool = false, opacities: [Double]? = nil) -> LyricsCard {
-        let movable = style.isMedia
-        return LyricsCard(title: item.title, artist: item.trackArtist, lines: lines,
+        let movable = style.isAdjustable
+        return LyricsCard(title: item.title, artist: item.trackArtist, lines: cardLines,
+                          translations: translationMode == .both ? selection.translations : nil,
                           artwork: artwork, baseColor: baseColor, style: style, photo: photo,
                           cardScale: movable ? (live ? liveScale : cardScale) : 1,
                           cardOffset: movable ? (live ? liveOffset : cardOffset) : .zero,
@@ -801,7 +1118,7 @@ struct LyricsShareView: View {
     }
 
     @ViewBuilder private var guides: some View {
-        if isDragging && style.isMedia {
+        if isDragging && style.isAdjustable {
             ZStack {
                 if snapX {
                     Rectangle().fill(.yellow).frame(width: 1).frame(maxHeight: .infinity)
@@ -858,11 +1175,15 @@ struct LyricsShareView: View {
     private func loadVideo(_ pick: PhotosPickerItem) async {
         loadingMedia = true
         defer { loadingMedia = false }
-        guard let movie = try? await pick.loadTransferable(type: PickedMovie.self) else {
+        // A video, or else the moving part of a Live Photo.
+        var picked = (try? await pick.loadTransferable(type: PickedMovie.self))??.url
+        if picked == nil { picked = await LivePhotoVideo.extract(from: pick) }
+        guard let movieURL = picked else {
             if videoURL == nil { style = .color }
             await showToast("No se pudo abrir el video")
             return
         }
+        let movie = PickedMovie(url: movieURL)
         let seconds = await VideoCardExporter.duration(of: movie.url) ?? .infinity
         guard seconds <= VideoCardExporter.maxSourceDuration else {
             try? FileManager.default.removeItem(at: movie.url)
@@ -878,13 +1199,18 @@ struct LyricsShareView: View {
         videoURL = movie.url
     }
 
+    /// Videos shorter than this (Live Photos are ~3 s) are looped in the export.
+    static let shortClip: Double = 6
+    static let loopTarget: Double = 9
+
     /// Renders the MP4 for the current look (reused if nothing changed).
     private func exportVideo() async -> URL? {
         if style == .video && videoURL == nil { return nil }
         let key = ExportedVideo.Key(style: style, video: style == .video ? videoURL : nil, videoStart: videoStart,
                                     photo: photo.map { ObjectIdentifier($0).hashValue },
                                     scale: cardScale, offset: cardOffset, animated: animated,
-                                    withSong: animated && withSong)
+                                    withSong: animated && withSong,
+                                    translation: selection.translations == nil ? .original : translationMode)
         if let exported, exported.key == key { return exported.url }
         exporting = true
         defer { exporting = false }
@@ -911,6 +1237,15 @@ struct LyricsShareView: View {
                 exportPhase = "Creando video…"
                 url = try await CardVideoWriter.write(background: background, states: states,
                                                       timeline: timeline, audio: audio) { p in
+                    exportPhase = "Creando video… \(Int(p * 100))%"
+                }
+            } else if let videoURL, videoLength < Self.shortClip,
+                      let overlay = renderLayer(.overlay), let mask = renderLayer(.mask) {
+                // Short clips (Live Photos): repeated so the story lasts ~9 s.
+                let loops = max(2, Int((Self.loopTarget / videoLength).rounded()))
+                url = try await CardVideoWriter.write(
+                    background: .video(videoURL, start: 0, mask: mask, blur: 34), states: [overlay],
+                    timeline: LyricTimeline(offsets: [], duration: videoLength * Double(loops))) { p in
                     exportPhase = "Creando video… \(Int(p * 100))%"
                 }
             } else if let videoURL, let overlay = renderLayer(.overlay), let mask = renderLayer(.mask) {

@@ -79,14 +79,16 @@ actor LyricsStore {
         var lyrics: Lyrics?
         var fetched: Date
         /// 3 = server + LRCLIB (with cleaned-up names) + NetEase.
-        /// Older "no lyrics" answers are re-checked.
+        /// 4 = word-by-word timings kept. Older answers are re-checked (found
+        /// lyrics too, once, to pick up word timings; kept if that finds nothing).
+        /// 5 = (was: word-by-word version from NetEase; NetEase since removed).
         var v: Int? = nil
     }
 
-    private static let version = 3
+    private static let version = 5
     private var memory: [String: Cached] = [:]
 
-    /// Server first, then LRCLIB, then NetEase (each if enabled). Cached on disk for offline use.
+    /// Server first, then LRCLIB (if enabled). Cached on disk for offline use.
     func lyrics(for item: BaseItem) async -> Lyrics? {
         let itemId = item.id
         if let c = memory[itemId], isFresh(c) { return c.lyrics }
@@ -112,13 +114,9 @@ actor LyricsStore {
                 answered = true
             } catch {}
         }
-        if found == nil, AppSettings.neteaseEnabled {
-            do {
-                found = try await NetEaseLyrics.lyrics(for: item)
-                answered = true
-            } catch {}
-        }
         guard answered else { return onDisk?.lyrics } // offline / unreachable
+        // Re-check found nothing new: keep the old lyrics (unless from NetEase, no longer used).
+        if found == nil, let old = onDisk?.lyrics, old.source != "NetEase" { found = old }
 
         let c = Cached(lyrics: found, fetched: Date(), v: Self.version)
         memory[itemId] = c
@@ -128,8 +126,10 @@ actor LyricsStore {
 
     /// "No lyrics" answers are re-checked after a week; found lyrics are kept.
     private func isFresh(_ c: Cached) -> Bool {
-        if c.lyrics != nil { return true }
-        return (c.v ?? 1) >= Self.version && Date().timeIntervalSince(c.fetched) < 7 * 24 * 3600
+        guard (c.v ?? 1) >= Self.version else { return false }
+        // NetEase was removed: look those up again on the server/LRCLIB.
+        if let l = c.lyrics { return l.source != "NetEase" }
+        return Date().timeIntervalSince(c.fetched) < 7 * 24 * 3600
     }
 
     /// Drops cached "no lyrics" answers so they're looked up again

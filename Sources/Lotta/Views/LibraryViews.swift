@@ -499,7 +499,9 @@ struct SettingsView: View {
     @AppStorage(AppSettings.autoSyncKey) private var autoSync = false
     @AppStorage(AppSettings.syncArtworkKey) private var syncArtwork = true
     @AppStorage(AppSettings.lrclibKey) private var lrclib = true
-    @AppStorage(AppSettings.neteaseKey) private var netease = true
+    @AppStorage(AppSettings.automixKey) private var automix = true
+    @AppStorage(EstimatedWords.settingKey) private var estimateWords = true
+    @AppStorage(LyricsTranslation.targetKey) private var translateTarget = "es"
     @Environment(\.dismiss) private var dismiss
     @AppStorage(AppSettings.streamQualityKey) private var streamQuality: AudioQuality = .original
     @AppStorage(AppSettings.downloadQualityKey) private var downloadQuality: AudioQuality = .original
@@ -527,6 +529,14 @@ struct SettingsView: View {
                     Text("Calidad de audio")
                 } footer: {
                     Text("“Original” usa el archivo tal cual (FLAC, ALAC, AAC, MP3). Si iOS no soporta el formato, el servidor lo convierte a MP3.")
+                }
+
+                Section {
+                    Toggle("Automix", isOn: $automix)
+                } header: {
+                    Text("Reproducción")
+                } footer: {
+                    Text("Mezcla cada canción con la siguiente como un DJ. En las canciones descargadas, Lotta analiza el ritmo para empatar los beats y ajusta un poco el tempo sin cambiar el tono. En streaming, o si el ritmo no es claro, hace un fundido suave. Las pistas seguidas del mismo álbum no se mezclan.")
                 }
 
                 Section {
@@ -567,14 +577,16 @@ struct SettingsView: View {
                         .onChange(of: lrclib) { _, on in
                             if on { Task { await LyricsStore.shared.forgetMissing() } }
                         }
-                    Toggle("Buscar también en NetEase", isOn: $netease)
-                        .onChange(of: netease) { _, on in
-                            if on { Task { await LyricsStore.shared.forgetMissing() } }
+                    Toggle("Palabra por palabra estimado", isOn: $estimateWords)
+                    if LyricsTranslation.isAvailable {
+                        Picker("Traducir al", selection: $translateTarget) {
+                            ForEach(LyricsTranslation.targets, id: \.id) { Text($0.name).tag($0.id) }
                         }
+                    }
                 } header: {
                     Text("Letras")
                 } footer: {
-                    Text("Si tu servidor no tiene la letra, Lotta la busca primero en lrclib.net (base de letras gratuita) y luego en NetEase Cloud Music (catálogo enorme; servicio no oficial con servidores en China). Se envían el título, artista, álbum y duración de la canción.")
+                    Text("Si tu servidor no tiene la letra, Lotta la busca en lrclib.net (base de letras gratuita). Se envían el título, artista, álbum y duración de la canción. Cuando la letra solo está sincronizada por línea, Lotta reparte el tiempo de cada línea entre sus palabras para iluminarlas una por una (aproximado). La traducción la hace el traductor de Apple en el iPhone, sin enviar la letra a ningún servidor.")
                 }
 
                 Section("Almacenamiento") {

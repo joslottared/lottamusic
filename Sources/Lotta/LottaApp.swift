@@ -73,6 +73,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                      completionHandler: @escaping () -> Void) {
         AppModel.shared.downloads.backgroundCompletion = completionHandler
     }
+
+    /// A TV/monitor connected by AirPlay screen mirroring or cable gets its
+    /// own scene with the lyrics; everything else stays with SwiftUI.
+    func application(_ application: UIApplication,
+                     configurationForConnecting session: UISceneSession,
+                     options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+        let config = UISceneConfiguration(name: nil, sessionRole: session.role)
+        if session.role == .windowExternalDisplayNonInteractive {
+            config.delegateClass = ExternalDisplaySceneDelegate.self
+        }
+        return config
+    }
 }
 
 @main

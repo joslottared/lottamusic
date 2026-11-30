@@ -85,11 +85,22 @@ struct ItemsResponse: Decodable {
 }
 
 struct Lyrics: Codable, Sendable, Equatable {
+    /// A word (or syllable) with its own timing, for karaoke-style highlighting.
+    /// Joining the words' text (spaces included) gives the line's text.
+    struct Word: Codable, Sendable, Equatable {
+        var text: String
+        var start: TimeInterval
+        /// When the word is fully sung; nil → until the next word/line starts.
+        var end: TimeInterval?
+    }
+
     struct Line: Codable, Sendable, Equatable, Identifiable {
         var id: Int
         var text: String
         /// Seconds from start; nil for unsynced lyrics.
         var start: TimeInterval?
+        /// Word-by-word timing, when the source has it.
+        var words: [Word]? = nil
     }
 
     var lines: [Line]
@@ -97,6 +108,7 @@ struct Lyrics: Codable, Sendable, Equatable {
     var source: String? = nil
 
     var isSynced: Bool { lines.contains { $0.start != nil } }
+    var hasWordTiming: Bool { lines.contains { $0.words != nil } }
 
     func currentIndex(at time: TimeInterval) -> Int? {
         guard isSynced else { return nil }
@@ -138,15 +150,14 @@ enum AppSettings {
     static let syncArtworkKey = "lotta.sync.artwork"
     static let lastSyncKey = "lotta.sync.last"
     static let lrclibKey = "lotta.lyrics.lrclib"
+    static let automixKey = "lotta.playback.automix"
+
+    static var automixEnabled: Bool {
+        UserDefaults.standard.object(forKey: automixKey) as? Bool ?? true
+    }
 
     static var lrclibEnabled: Bool {
         UserDefaults.standard.object(forKey: lrclibKey) as? Bool ?? true
-    }
-
-    static let neteaseKey = "lotta.lyrics.netease"
-
-    static var neteaseEnabled: Bool {
-        UserDefaults.standard.object(forKey: neteaseKey) as? Bool ?? true
     }
 
     static var streamQuality: AudioQuality {

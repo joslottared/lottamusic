@@ -213,17 +213,41 @@ struct JellyfinClient: Sendable {
         _ = try await send("DELETE", "Playlists/\(playlistId)/Items", ["entryIds": entryIds.joined(separator: ",")])
     }
 
+    /// Splits a line into timed words using Jellyfin's cues (character
+    /// positions into the line's text). Nil when they don't fit the text.
+    private static func words(text: String, cues: [LyricCue]) -> [Lyrics.Word]? {
+        let chars = Array(text)
+        let timed = cues.compactMap { c -> (pos: Int, end: Int?, start: Double, stop: Double?)? in
+            guard let p = c.Position, let s = c.Start, p >= 0, p < chars.count else { return nil }
+            return (p, c.EndPosition, Double(s) / 10_000_000, c.End.map { Double($0) / 10_000_000 })
+        }.sorted { $0.pos < $1.pos }
+        guard timed.count > 1 else { return nil }
+        var words: [Lyrics.Word] = []
+        // Text before the first cue belongs to the first word.
+        for (i, c) in timed.enumerated() {
+            let from = i == 0 ? 0 : c.pos
+            let to = i + 1 < timed.count ? timed[i + 1].pos : chars.count
+            guard to > from else { continue }
+            let stop = c.stop.flatMap { $0 > c.start ? $0 : nil }
+                ?? (i + 1 < timed.count ? timed[i + 1].start : nil)
+            words.append(Lyrics.Word(text: String(chars[from..<to]), start: c.start, end: stop))
+        }
+        return words.count > 1 ? words : nil
+    }
+
     /// Jellyfin 10.9+: /Audio/{id}/Lyrics. Returns nil when the track has none.
     func lyrics(itemId: String) async throws -> Lyrics? {
         struct DTO: Decodable {
-            struct Line: Decodable { let Text: String?; let Start: Int64? }
+            struct Line: Decodable { let Text: String?; let Start: Int64?; let Cues: [LyricCue]? }
             let Lyrics: [Line]?
         }
         do {
             let dto: DTO = try await get("Audio/\(itemId)/Lyrics")
             let lines = (dto.Lyrics ?? []).enumerated().map { i, l in
-                Lyrics.Line(id: i, text: l.Text?.trimmingCharacters(in: .whitespaces) ?? "",
-                            start: l.Start.map { Double($0) / 10_000_000 })
+                let text = l.Text?.trimmingCharacters(in: .whitespaces) ?? ""
+                return Lyrics.Line(id: i, text: text,
+                                   start: l.Start.map { Double($0) / 10_000_000 },
+                                   words: Self.words(text: text, cues: l.Cues ?? []))
             }
             return lines.isEmpty ? nil : Lyrics(lines: lines)
         } catch JellyfinError.badStatus(404) {
@@ -261,4 +285,13 @@ struct JellyfinClient: Sendable {
             "AudioCodec": "mp3",
         ])
     }
+}
+
+/// A word timing in Jellyfin's lyrics (10.11+): character range of the line
+/// and when it's sung, in ticks.
+struct LyricCue: Decodable {
+    let Position: Int?
+    let EndPosition: Int?
+    let Start: Int64?
+    let End: Int64?
 }

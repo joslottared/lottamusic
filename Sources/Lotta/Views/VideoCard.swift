@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreImage
 import Photos
+import PhotosUI
 import SwiftUI
 import UniformTypeIdentifiers
 
@@ -15,6 +16,27 @@ struct PickedMovie: Transferable {
                 .appendingPathComponent("lotta-pick-\(UUID().uuidString).\(ext)")
             try FileManager.default.copyItem(at: received.file, to: dest)
             return Self(url: dest)
+        }
+    }
+}
+
+/// The short video inside a Live Photo, copied into our temp folder.
+enum LivePhotoVideo {
+    static func extract(from pick: PhotosPickerItem) async -> URL? {
+        guard let live = try? await pick.loadTransferable(type: PHLivePhoto.self) else { return nil }
+        let resources = PHAssetResource.assetResources(for: live)
+        guard let video = resources.first(where: { $0.type == .fullSizePairedVideo })
+                ?? resources.first(where: { $0.type == .pairedVideo }) else { return nil }
+        let dest = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lotta-live-\(UUID().uuidString).mov")
+        let options = PHAssetResourceRequestOptions()
+        options.isNetworkAccessAllowed = true // iCloud originals
+        do {
+            try await PHAssetResourceManager.default().writeData(for: video, toFile: dest, options: options)
+            return dest
+        } catch {
+            try? FileManager.default.removeItem(at: dest)
+            return nil
         }
     }
 }

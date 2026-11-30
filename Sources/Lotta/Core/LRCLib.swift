@@ -80,9 +80,10 @@ enum LRCLib {
     }
 
     /// Parses LRC: "[mm:ss.xx]text", several timestamps per line allowed,
-    /// metadata tags ([ar:…]) ignored, enhanced word timings (<mm:ss.xx>) stripped.
+    /// metadata tags ([ar:…]) ignored. Enhanced LRC word timings
+    /// ("[00:12.00]<00:12.00>Hello <00:12.50>world <00:13.10>") become `words`.
     static func parseLRC(_ lrc: String) -> [Lyrics.Line] {
-        var timed: [(TimeInterval, String)] = []
+        var timed: [(TimeInterval, String, [Lyrics.Word]?)] = []
         for raw in lrc.components(separatedBy: .newlines) {
             var rest = Substring(raw.trimmingCharacters(in: .whitespaces))
             var times: [TimeInterval] = []
@@ -92,13 +93,62 @@ enum LRCLib {
                 times.append(t)
                 rest = rest[rest.index(after: close)...]
             }
-            guard !times.isEmpty else { continue }
-            let text = stripWordTimings(String(rest)).trimmingCharacters(in: .whitespaces)
-            for t in times { timed.append((t, text)) }
+            guard let first = times.first else { continue }
+            let (text, words) = parseWords(rest, lineStart: first)
+            // Word times are absolute, so they only fit a line sung once.
+            for t in times { timed.append((t, text, times.count == 1 ? words : nil)) }
         }
         return timed.sorted { $0.0 < $1.0 }.enumerated().map { i, e in
-            Lyrics.Line(id: i, text: e.1, start: e.0)
+            Lyrics.Line(id: i, text: e.1, start: e.0, words: e.2)
         }
+    }
+
+    /// Splits "<mm:ss.xx>" word tags out of a line's text. Returns the plain
+    /// text and the words (nil when the line has no word tags).
+    private static func parseWords(_ s: Substring, lineStart: TimeInterval) -> (String, [Lyrics.Word]?) {
+        var segments: [(start: TimeInterval, text: String)] = []
+        var trailingEnd: TimeInterval?
+        var current = "", currentStart = lineStart, sawTag = false
+        var rest = s
+        while let open = rest.firstIndex(of: "<") {
+            guard let close = rest[open...].firstIndex(of: ">"),
+                  let t = parseTime(rest[rest.index(after: open)..<close]) else {
+                // Not a time tag: keep the "<" as text.
+                current += rest[...open]
+                rest = rest[rest.index(after: open)...]
+                continue
+            }
+            sawTag = true
+            current += rest[..<open]
+            if !current.isEmpty { segments.append((currentStart, current)) }
+            current = ""
+            currentStart = t
+            trailingEnd = t
+            rest = rest[rest.index(after: close)...]
+        }
+        current += rest
+        if !current.isEmpty {
+            segments.append((currentStart, current))
+            trailingEnd = nil
+        }
+        let joined = segments.map(\.text).joined()
+        let text = joined.trimmingCharacters(in: .whitespaces)
+            .replacingOccurrences(of: "  ", with: " ")
+        guard sawTag else { return (text, nil) }
+
+        // Leading/trailing spaces trimmed so words join back into `text`.
+        var words: [Lyrics.Word] = []
+        for (i, seg) in segments.enumerated() {
+            var t = seg.text.replacingOccurrences(of: "  ", with: " ")
+            if words.isEmpty { t = String(t.drop { $0 == " " }) }
+            if i == segments.count - 1 { while t.hasSuffix(" ") { t.removeLast() } }
+            if words.last?.text.hasSuffix(" ") == true, t.hasPrefix(" ") { t.removeFirst() }
+            guard !t.isEmpty else { continue }
+            let end = i + 1 < segments.count ? segments[i + 1].start : trailingEnd
+            words.append(Lyrics.Word(text: t, start: seg.start, end: end))
+        }
+        guard words.count > 1, words.map(\.text).joined() == text else { return (text, nil) }
+        return (text, words)
     }
 
     private static func parseTime(_ tag: Substring) -> TimeInterval? {
@@ -106,15 +156,6 @@ enum LRCLib {
         guard parts.count == 2, let m = Double(parts[0]),
               let s = Double(parts[1].replacingOccurrences(of: ",", with: ".")) else { return nil }
         return m * 60 + s
-    }
-
-    private static func stripWordTimings(_ s: String) -> String {
-        guard s.contains("<") else { return s }
-        var out = "", skipping = false
-        for ch in s {
-            if ch == "<" { skipping = true } else if ch == ">" { skipping = false } else if !skipping { out.append(ch) }
-        }
-        return out.replacingOccurrences(of: "  ", with: " ")
     }
 }
 
