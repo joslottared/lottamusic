@@ -3,6 +3,7 @@ import UIKit
 
 /// Second screen (AirPlay "Duplicar pantalla" to a TV, or a cable): instead
 /// of mirroring the phone, the TV shows the song and its synced lyrics.
+@objc(LottaExternalDisplaySceneDelegate)
 final class ExternalDisplaySceneDelegate: NSObject, UIWindowSceneDelegate {
     var window: UIWindow?
 

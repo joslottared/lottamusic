@@ -20,5 +20,23 @@
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lotta se conecta a tu servidor Jellyfin en tu red local.</string>
+	<!-- TV via "Duplicar pantalla": the external display gets its own scene (lyrics) instead of a mirror -->
+	<key>UIApplicationSceneManifest</key>
+	<dict>
+		<key>UIApplicationSupportsMultipleScenes</key>
+		<true/>
+		<key>UISceneConfigurations</key>
+		<dict>
+			<key>UIWindowSceneSessionRoleExternalDisplayNonInteractive</key>
+			<array>
+				<dict>
+					<key>UISceneConfigurationName</key>
+					<string>TV</string>
+					<key>UISceneDelegateClassName</key>
+					<string>LottaExternalDisplaySceneDelegate</string>
+				</dict>
+			</array>
+		</dict>
+	</dict>
 </dict>
 </plist>
