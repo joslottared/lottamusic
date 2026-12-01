@@ -30,12 +30,12 @@ final class ExternalDisplaySceneDelegate: NSObject, UIWindowSceneDelegate {
     }
 }
 
-/// TV layout: cover, title and artist on the left; lyrics on the right,
-/// following the song like on the phone (karaoke line included).
+/// TV layout: a big cover centered over its own blurred copy, with the
+/// synced lyrics inside it, bottom-left (like the "Álbum" lyric card).
 struct TVLyricsView: View {
     @EnvironmentObject private var player: Player
     @State private var lyrics: Lyrics?
-    @State private var background = Color(white: 0.2)
+    @State private var artwork: UIImage?
     @AppStorage(EstimatedWords.settingKey) private var estimateWords = true
     @AppStorage(LyricsTranslation.settingKey) private var translate = false
     @State private var translation = LyricsTranslation()
@@ -43,23 +43,20 @@ struct TVLyricsView: View {
     var body: some View {
         GeometryReader { geo in
             let w = geo.size.width, h = geo.size.height
-            let hasLyrics = !(lyrics?.lines.isEmpty ?? true)
+            let side = min(h * 0.88, w * 0.9)
             ZStack {
                 Color.black
-                LinearGradient(colors: [background, background.opacity(0.55), .black],
-                               startPoint: .topLeading, endPoint: .bottomTrailing)
+                if let artwork {
+                    Color.clear
+                        .overlay { Image(uiImage: artwork).resizable().scaledToFill().blur(radius: h * 0.06, opaque: true) }
+                        .clipped()
+                        .transition(.opacity)
+                        .id(artwork)
+                    Color.black.opacity(0.35)
+                }
                 if let item = player.current {
-                    HStack(spacing: w * 0.06) {
-                        info(item, h: h)
-                            .frame(width: w * (hasLyrics ? 0.3 : 0.45))
-                        if let lyrics, hasLyrics {
-                            lyricsView(lyrics, h: h)
-                                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        }
-                    }
-                    .padding(.horizontal, w * 0.06)
-                    .padding(.vertical, h * 0.07)
-                    .frame(width: w, height: h)
+                    cover(item, side: side)
+                        .frame(width: w, height: h)
                 } else {
                     VStack(spacing: h * 0.03) {
                         Image(systemName: "music.note")
@@ -70,87 +67,99 @@ struct TVLyricsView: View {
                     .opacity(0.5)
                 }
             }
+            .frame(width: w, height: h)
             .foregroundStyle(.white)
         }
         .ignoresSafeArea()
         .task(id: player.current?.id) {
             lyrics = nil
-            guard let item = player.current else { return }
-            if let img = await ArtworkCache.shared.image(for: item.artworkItemId, size: ArtworkSize.large),
-               let avg = img.averageColor {
-                let c = Color(uiColor: avg.adjusted(brightness: 0.28...0.55, minSaturation: 0.35))
-                withAnimation(.easeInOut(duration: 0.8)) { background = c }
+            guard let item = player.current else {
+                artwork = nil
+                return
             }
+            let img = await ArtworkCache.shared.image(for: item.artworkItemId, size: ArtworkSize.large)
+            withAnimation(.easeInOut(duration: 0.8)) { artwork = img }
             let loaded = await LyricsStore.shared.lyrics(for: item)
             withAnimation(.easeInOut(duration: 0.5)) { lyrics = loaded }
         }
     }
 
-    private func info(_ item: BaseItem, h: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: h * 0.025) {
-            ArtworkView(itemId: item.artworkItemId, size: ArtworkSize.large, cornerRadius: h * 0.02)
-                .aspectRatio(1, contentMode: .fit)
-                .shadow(color: .black.opacity(0.4), radius: h * 0.03, y: h * 0.01)
-            VStack(alignment: .leading, spacing: h * 0.008) {
-                Text(item.name ?? "")
-                    .font(.system(size: h * 0.045, weight: .bold))
-                    .lineLimit(2)
-                Text(item.artistLine)
-                    .font(.system(size: h * 0.032, weight: .medium))
-                    .opacity(0.7)
-                    .lineLimit(1)
+    private func cover(_ item: BaseItem, side: CGFloat) -> some View {
+        let u = side / 100 // layout unit inside the cover
+        return VStack(alignment: .leading, spacing: 3.5 * u) {
+            if let lyrics, !lyrics.lines.isEmpty {
+                lyricsView(lyrics, u: u)
             }
-            ProgressView(value: player.duration > 0 ? min(player.currentTime / player.duration, 1) : 0)
-                .tint(.white)
-                .padding(.top, h * 0.01)
+            VStack(alignment: .leading, spacing: 0.4 * u) {
+                Text(item.name ?? "")
+                    .font(.system(size: 3.4 * u, weight: .bold))
+                    .lineLimit(1)
+                Text(item.artistLine)
+                    .font(.system(size: 2.9 * u, weight: .semibold))
+                    .opacity(0.75)
+                    .lineLimit(1)
+                Capsule().fill(.white.opacity(0.25))
+                    .overlay(alignment: .leading) {
+                        GeometryReader { g in
+                            Capsule().fill(.white)
+                                .frame(width: g.size.width * (player.duration > 0 ? min(player.currentTime / player.duration, 1) : 0))
+                        }
+                    }
+                    .frame(height: 0.6 * u)
+                    .padding(.top, 1.2 * u)
+            }
         }
+        .shadow(color: .black.opacity(0.35), radius: 0.8 * u, y: 0.2 * u)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(5.5 * u)
+        .frame(width: side, height: side, alignment: .bottomLeading)
+        .background {
+            ZStack {
+                if let artwork {
+                    Image(uiImage: artwork).resizable().scaledToFill()
+                        .frame(width: side, height: side).clipped()
+                } else {
+                    ArtworkView(itemId: item.artworkItemId, size: ArtworkSize.large, cornerRadius: 0)
+                }
+                LinearGradient(stops: [.init(color: .clear, location: 0.3),
+                                       .init(color: .black.opacity(0.8), location: 1)],
+                               startPoint: .top, endPoint: .bottom)
+            }
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 2.5 * u, style: .continuous))
+        .shadow(color: .black.opacity(0.45), radius: 4 * u, y: 1.5 * u)
     }
 
-    private func lyricsView(_ lyrics: Lyrics, h: CGFloat) -> some View {
+    /// Current line (karaoke) and the next one, sliding up as the song goes.
+    private func lyricsView(_ lyrics: Lyrics, u: CGFloat) -> some View {
         let synced = lyrics.isSynced
         let current = synced ? lyrics.currentIndex(at: player.currentTime) : nil
-        // Unsynced lyrics: scroll through them along with the song.
-        let follow = current ?? (player.duration > 0
-            ? Int(Double(lyrics.lines.count) * min(player.currentTime / player.duration, 1))
-            : 0)
+        // Unsynced lyrics: move through them along with the song.
+        let follow = current ?? (synced ? -1 : (player.duration > 0
+            ? min(Int(Double(lyrics.lines.count) * min(player.currentTime / player.duration, 1)), lyrics.lines.count - 1)
+            : 0))
         let translated = translate && translation.key == LyricsTranslation.key(for: lyrics)
             ? translation.lines : [:]
-        return ScrollViewReader { proxy in
-            ScrollView(showsIndicators: false) {
-                VStack(alignment: .leading, spacing: h * 0.035) {
-                    ForEach(lyrics.lines) { line in
-                        lineView(line, isCurrent: line.id == current, synced: synced,
-                                 nextStart: lyrics.lines.indices.contains(line.id + 1)
-                                     ? lyrics.lines[line.id + 1].start : nil,
-                                 translation: translated[line.id], h: h)
-                            .id(line.id)
-                    }
-                }
-                .padding(.vertical, h * 0.4)
+        let shown = [follow, follow + 1].filter { lyrics.lines.indices.contains($0) }
+        return VStack(alignment: .leading, spacing: 2.2 * u) {
+            ForEach(shown, id: \.self) { i in
+                let line = lyrics.lines[i]
+                lineView(line, isCurrent: i == current || (!synced && i == follow), synced: true,
+                         nextStart: lyrics.lines.indices.contains(i + 1) ? lyrics.lines[i + 1].start : nil,
+                         translation: translated[line.id], u: u)
+                    .transition(.asymmetric(insertion: .move(edge: .bottom).combined(with: .opacity),
+                                            removal: .move(edge: .top).combined(with: .opacity)))
             }
-            .scrollDisabled(true)
-            .mask(
-                LinearGradient(stops: [.init(color: .clear, location: 0),
-                                       .init(color: .black, location: 0.12),
-                                       .init(color: .black, location: 0.85),
-                                       .init(color: .clear, location: 1)],
-                               startPoint: .top, endPoint: .bottom)
-            )
-            .onChange(of: follow) { _, new in
-                withAnimation(.easeInOut(duration: 0.6)) {
-                    proxy.scrollTo(min(new, lyrics.lines.count - 1), anchor: UnitPoint(x: 0.5, y: 0.35))
-                }
-            }
-            .onAppear {
-                proxy.scrollTo(min(follow, lyrics.lines.count - 1), anchor: UnitPoint(x: 0.5, y: 0.35))
-            }
-            .translatingLyrics(lyrics, enabled: translate, into: $translation)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .animation(.easeInOut(duration: 0.5), value: follow)
+        .translatingLyrics(lyrics, enabled: translate, into: $translation)
     }
 
     private func lineView(_ line: Lyrics.Line, isCurrent: Bool, synced: Bool, nextStart: TimeInterval?,
-                          translation: String?, h: CGFloat) -> some View {
-        VStack(alignment: .leading, spacing: h * 0.008) {
+                          translation: String?, u: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 0.6 * u) {
             Group {
                 if isCurrent,
                    let words = line.words ?? (estimateWords ? EstimatedWords.make(for: line, nextStart: nextStart) : nil) {
@@ -159,15 +168,15 @@ struct TVLyricsView: View {
                     Text(line.text.isEmpty ? "♪" : line.text)
                 }
             }
-            .font(.system(size: h * 0.06, weight: .bold))
+            .font(.system(size: 6 * u, weight: .heavy))
             if let translation {
                 Text(translation)
-                    .font(.system(size: h * 0.038, weight: .semibold))
+                    .font(.system(size: 3.6 * u, weight: .semibold))
                     .opacity(0.65)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .opacity(synced ? (isCurrent ? 1 : 0.35) : 0.9)
+        .opacity(synced ? (isCurrent ? 1 : 0.45) : 0.9)
         .scaleEffect(isCurrent ? 1.0 : 0.96, anchor: .leading)
         .animation(.easeOut(duration: 0.3), value: isCurrent)
     }
