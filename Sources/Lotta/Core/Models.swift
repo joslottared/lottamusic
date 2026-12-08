@@ -18,6 +18,10 @@ struct BaseItem: Codable, Identifiable, Hashable, Sendable {
     var mediaType: String? = nil
     /// Entry id inside a playlist (needed to remove it from that playlist).
     var playlistItemId: String? = nil
+    var genres: [String]? = nil
+    /// Loudness correction in dB computed by the server (Jellyfin 10.9+,
+    /// "Audio normalization" task), to bring the track to -18 LUFS.
+    var normalizationGain: Double? = nil
 
     enum CodingKeys: String, CodingKey {
         case id = "Id"
@@ -35,6 +39,8 @@ struct BaseItem: Codable, Identifiable, Hashable, Sendable {
         case childCount = "ChildCount"
         case mediaType = "MediaType"
         case playlistItemId = "PlaylistItemId"
+        case genres = "Genres"
+        case normalizationGain = "NormalizationGain"
     }
 
     var title: String { name ?? "Sin título" }
@@ -129,8 +135,8 @@ enum AudioQuality: String, CaseIterable, Codable, Identifiable, Sendable {
     var label: String {
         switch self {
         case .original: "Original"
-        case .high: "Alta (MP3 320)"
-        case .saver: "Ahorro (MP3 192)"
+        case .high: "Alta (320 kbps)"
+        case .saver: "Ahorro (192 kbps)"
         }
     }
 
@@ -151,6 +157,28 @@ enum AppSettings {
     static let lastSyncKey = "lotta.sync.last"
     static let lrclibKey = "lotta.lyrics.lrclib"
     static let automixKey = "lotta.playback.automix"
+    static let cellularQualityKey = "lotta.quality.cellular"
+    static let reportPlaysKey = "lotta.history.reportPlays"
+    static let normalizeKey = "lotta.playback.normalize"
+
+    /// Even out loudness between songs with the server's normalization gain.
+    static var normalizeVolume: Bool {
+        UserDefaults.standard.object(forKey: normalizeKey) as? Bool ?? true
+    }
+
+    /// Count plays on the Jellyfin server too.
+    static var reportPlays: Bool {
+        UserDefaults.standard.object(forKey: reportPlaysKey) as? Bool ?? true
+    }
+
+    /// Streaming quality on mobile data / hotspots / Low Data Mode.
+    static var cellularQuality: AudioQuality {
+        AudioQuality(rawValue: UserDefaults.standard.string(forKey: cellularQualityKey) ?? "") ?? .high
+    }
+
+    static func streamQuality(expensiveNetwork: Bool) -> AudioQuality {
+        expensiveNetwork ? cellularQuality : streamQuality
+    }
 
     static var automixEnabled: Bool {
         UserDefaults.standard.object(forKey: automixKey) as? Bool ?? true

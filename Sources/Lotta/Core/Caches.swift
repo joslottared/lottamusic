@@ -18,6 +18,7 @@ actor ArtworkCache {
     init() { memory.countLimit = 300 }
 
     func image(for itemId: String, size: Int) async -> UIImage? {
+        if let custom = customImage(itemId, size: size) { return custom }
         let key = "\(itemId)_\(size)"
         if let img = memory.object(forKey: key as NSString) { return img }
 
@@ -63,6 +64,56 @@ actor ArtworkCache {
             if let img = UIImage(contentsOfFile: Storage.artwork.appendingPathComponent(f).path) { return img }
         }
         return nil
+    }
+
+    // MARK: - Covers you picked
+
+    static let customDir: URL = {
+        let url = Storage.root.appendingPathComponent("CustomArtwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    private func customImage(_ itemId: String, size: Int) -> UIImage? {
+        let key = "custom_\(itemId)_\(size)" as NSString
+        if let img = memory.object(forKey: key) { return img }
+        let file = Self.customDir.appendingPathComponent(itemId + ".jpg")
+        guard let full = UIImage(contentsOfFile: file.path) else { return nil }
+        let side = CGFloat(size)
+        let img = full.size.width > side * 1.2
+            ? full.preparingThumbnail(of: CGSize(width: side, height: side * full.size.height / full.size.width)) ?? full
+            : full
+        memory.setObject(img, forKey: key)
+        return img
+    }
+
+    /// Uses `data` as the cover of these items (on this phone only).
+    func setCustom(_ data: Data, for ids: [String]) {
+        for id in ids {
+            try? data.write(to: Self.customDir.appendingPathComponent(id + ".jpg"), options: .atomic)
+        }
+        forgetCustom(ids)
+    }
+
+    func removeCustom(_ ids: [String]) {
+        for id in ids { try? FileManager.default.removeItem(at: Self.customDir.appendingPathComponent(id + ".jpg")) }
+        forgetCustom(ids)
+    }
+
+    /// Drops the downloaded server copies of an item's cover (it changed there).
+    func removeCached(_ itemId: String) {
+        for size in [ArtworkSize.small, ArtworkSize.large] {
+            memory.removeObject(forKey: "\(itemId)_\(size)" as NSString)
+            try? FileManager.default.removeItem(at: Storage.artwork.appendingPathComponent("\(itemId)_\(size).jpg"))
+        }
+    }
+
+    private func forgetCustom(_ ids: [String]) {
+        for id in ids {
+            for size in [ArtworkSize.small, ArtworkSize.large] {
+                memory.removeObject(forKey: "custom_\(id)_\(size)" as NSString)
+            }
+        }
     }
 
     func clearAll() {
@@ -183,5 +234,156 @@ extension UIColor {
         var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
         getRed(&r, green: &g, blue: &b, alpha: &a)
         return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+}
+
+/// Album covers you picked: shown at once on this phone and uploaded to
+/// Jellyfin. Before the first upload the server's own cover is saved, so
+/// "Original" can put it back there too.
+@MainActor
+final class CustomArtwork: ObservableObject {
+    static let shared = CustomArtwork()
+
+    enum Status: Equatable { case uploading, uploaded, restored, waiting, notAllowed }
+
+    /// id → where the picture came from (an image URL, or "photos").
+    @Published private(set) var sources: [String: String] = [:]
+    /// Bumped per item on every change (part of ArtworkView's task id).
+    @Published private(set) var stamps: [String: Int] = [:]
+    @Published private(set) var status: [String: Status] = [:]
+    /// Server work still to do: album id → "upload" / "restore".
+    private var pending: [String: String] = [:]
+    private var working = Set<String>()
+
+    private static let fileName = "custom-artwork.json"
+    private static let pendingFile = "custom-artwork-pending.json"
+    private static let backups: URL = {
+        let url = Storage.root.appendingPathComponent("OriginalArtwork", isDirectory: true)
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }()
+
+    private init() {
+        sources = Storage.readJSON([String: String].self, Self.fileName) ?? [:]
+        pending = Storage.readJSON([String: String].self, Self.pendingFile) ?? [:]
+        for id in pending.keys { status[id] = .waiting }
+    }
+
+    func stamp(_ id: String?) -> Int { id.flatMap { stamps[$0] } ?? 0 }
+    func source(_ id: String?) -> String? { id.flatMap { sources[$0] } }
+
+    /// The album, plus songs that carry their own embedded picture.
+    private static func ids(album: BaseItem, tracks: [BaseItem]) -> [String] {
+        var ids = [album.id]
+        for t in tracks where !ids.contains(t.artworkItemId) { ids.append(t.artworkItemId) }
+        return ids
+    }
+
+    /// Saves `image` (at most 1200 px) as the album's cover and uploads it.
+    func set(_ image: UIImage, source: String, album: BaseItem, tracks: [BaseItem]) async {
+        let side: CGFloat = 1200
+        let img = max(image.size.width, image.size.height) > side
+            ? image.preparingThumbnail(of: CGSize(width: side, height: side * image.size.height / image.size.width)) ?? image
+            : image
+        guard let data = img.jpegData(compressionQuality: 0.9) else { return }
+        let ids = Self.ids(album: album, tracks: tracks)
+        await ArtworkCache.shared.setCustom(data, for: ids)
+        for id in ids { sources[id] = source }
+        changed(ids)
+        pending[album.id] = "upload"
+        savePending()
+        await process(album.id)
+    }
+
+    func reset(album: BaseItem, tracks: [BaseItem]) async {
+        let ids = Self.ids(album: album, tracks: tracks)
+        await ArtworkCache.shared.removeCustom(ids)
+        for id in ids { sources[id] = nil }
+        changed(ids)
+        if hasBackup(album.id) {
+            pending[album.id] = "restore"
+        } else {
+            pending[album.id] = nil // Never uploaded: nothing to undo on the server.
+            status[album.id] = nil
+        }
+        savePending()
+        await process(album.id)
+    }
+
+    /// Retries server work left from before (offline, app closed…).
+    func processPending() async {
+        for id in pending.keys { await process(id) }
+    }
+
+    private func process(_ id: String) async {
+        guard let action = pending[id], !working.contains(id) else { return }
+        guard AppModel.shared.network.isOnline, let client = ClientBox.shared.client else {
+            status[id] = .waiting
+            return
+        }
+        working.insert(id)
+        status[id] = .uploading
+        defer { working.remove(id) }
+        do {
+            if action == "upload" {
+                try await backupOriginal(id, client)
+                let data = try Data(contentsOf: ArtworkCache.customDir.appendingPathComponent(id + ".jpg"))
+                try await client.uploadPrimaryImage(itemId: id, jpeg: data)
+                status[id] = .uploaded
+            } else {
+                let jpg = Self.backups.appendingPathComponent(id + ".jpg")
+                if let data = try? Data(contentsOf: jpg) {
+                    try await client.uploadPrimaryImage(itemId: id, jpeg: data)
+                } else {
+                    try? await client.deletePrimaryImage(itemId: id) // It had no cover.
+                }
+                removeBackup(id)
+                status[id] = .restored
+            }
+            // Something else may have been picked meanwhile.
+            if pending[id] == action { pending[id] = nil }
+            await ArtworkCache.shared.removeCached(id)
+            changed([id], refreshPlayer: false)
+        } catch JellyfinError.badStatus(403), JellyfinError.unauthorized {
+            pending[id] = nil
+            if action == "restore" { removeBackup(id) }
+            status[id] = .notAllowed
+        } catch {
+            status[id] = .waiting
+        }
+        savePending()
+        // Picked again while this one was uploading.
+        if let next = pending[id], next != action { await process(id) }
+    }
+
+    private func hasBackup(_ id: String) -> Bool {
+        let fm = FileManager.default
+        return fm.fileExists(atPath: Self.backups.appendingPathComponent(id + ".jpg").path)
+            || fm.fileExists(atPath: Self.backups.appendingPathComponent(id + ".none").path)
+    }
+
+    /// Keeps the server's own cover the first time we replace it.
+    private func backupOriginal(_ id: String, _ client: JellyfinClient) async throws {
+        guard !hasBackup(id) else { return }
+        if let data = try await client.primaryImage(itemId: id) {
+            try data.write(to: Self.backups.appendingPathComponent(id + ".jpg"), options: .atomic)
+        } else {
+            try Data().write(to: Self.backups.appendingPathComponent(id + ".none"))
+        }
+    }
+
+    private func removeBackup(_ id: String) {
+        try? FileManager.default.removeItem(at: Self.backups.appendingPathComponent(id + ".jpg"))
+        try? FileManager.default.removeItem(at: Self.backups.appendingPathComponent(id + ".none"))
+    }
+
+    private func savePending() {
+        Storage.writeJSON(pending, Self.pendingFile)
+    }
+
+    private func changed(_ ids: [String], refreshPlayer: Bool = true) {
+        for id in ids { stamps[id, default: 0] += 1 }
+        Storage.writeJSON(sources, Self.fileName)
+        if refreshPlayer { AppModel.shared.player.refreshArtwork() }
     }
 }

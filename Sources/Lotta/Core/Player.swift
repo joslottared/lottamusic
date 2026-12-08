@@ -34,6 +34,8 @@ final class Player: ObservableObject {
 
     weak var downloads: DownloadManager?
     var isOnline: () -> Bool = { true }
+    /// Mobile data / Low Data Mode: stream at the mobile-data quality.
+    var isExpensiveNetwork: () -> Bool = { false }
     /// A stream failed: the server may have gone away.
     var onStreamFailure: () -> Void = {}
 
@@ -52,6 +54,9 @@ final class Player: ObservableObject {
         var item: AVPlayerItem
         var stage: MixStage = .loading
         var swapped = false
+        /// Normalization volume of the outgoing / incoming track.
+        var gainA: Float = 1
+        var gainB: Float = 1
     }
     /// Plan for the current → next transition, keyed by "fromId>toId".
     private var mixPlan: (key: String, plan: MixPlan?)?
@@ -59,6 +64,35 @@ final class Player: ObservableObject {
     private var mixItemObservation: NSKeyValueObservation?
     private var mixDriver: Task<Void, Never>?
     private var nowArtwork: (id: String, artwork: MPMediaItemArtwork)?
+
+    // MARK: Streaming
+    /// The next track, already loading on `spare` (paused), so it starts
+    /// right away instead of buffering after the current one ends.
+    private var preloaded: (id: String, item: AVPlayerItem)?
+    /// The server's HLS failed once: stream transcodes as progressive MP3.
+    private var hlsFailed = false
+    /// Track that already got its automatic retry after a stream error.
+    private var retriedId: String?
+    /// A stream failed while playing: retry when the connection is back.
+    private var failedWhilePlaying = false
+
+    // MARK: Listening history
+    private struct Listening {
+        var item: BaseItem
+        var startedAt: Date
+        var seconds: Double = 0
+        var lastTime: TimeInterval
+        var lastSaved: Double = 0
+        // Server session (Sessions/Playing).
+        var sessionId = UUID().uuidString
+        var transcoding = false
+        var started = false
+        var paused = false
+        var lastProgress: Double = 0
+    }
+    private var listening: Listening?
+    /// Play sessions the server accepted (so the play isn't counted twice).
+    private var acceptedSessions = Set<String>()
 
     // MARK: Resume where we left off
     private struct SavedState: Codable {
@@ -115,7 +149,10 @@ final class Player: ObservableObject {
 
         for name in [UIApplication.willResignActiveNotification, UIApplication.didEnterBackgroundNotification] {
             nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.saveState() }
+                MainActor.assumeIsolated {
+                    self?.saveState()
+                    self?.saveListening()
+                }
             }
         }
 
@@ -138,7 +175,9 @@ final class Player: ObservableObject {
                     self.duration = d
                     self.updateNowPlaying()
                 }
+                self.trackListening()
                 self.automixTick()
+                self.preloadTick()
             }
         }
 
@@ -227,6 +266,20 @@ final class Player: ObservableObject {
         saveState()
     }
 
+    /// Reorders "A continuación" (offsets count from the song after the current one).
+    func moveUpNext(from source: IndexSet, to destination: Int) {
+        let start = index + 1
+        guard start < queue.count else { return }
+        cancelPendingMix()
+        let rest = Array(queue[start...])
+        let moving = source.filter { rest.indices.contains($0) }.map { rest[$0] }
+        var remaining = rest.enumerated().filter { !source.contains($0.offset) }.map(\.element)
+        let insertAt = min(remaining.count, max(0, destination - source.filter { $0 < destination }.count))
+        remaining.insert(contentsOf: moving, at: insertAt)
+        queue = Array(queue[..<start]) + remaining
+        saveState()
+    }
+
     func removeFromQueue(at offset: Int) {
         guard offset != index, queue.indices.contains(offset) else { return }
         cancelPendingMix()
@@ -237,6 +290,8 @@ final class Player: ObservableObject {
 
     func stop() {
         abortMix()
+        finishListening()
+        dropPreload()
         player.pause()
         player.replaceCurrentItem(with: nil)
         queue = []
@@ -305,6 +360,7 @@ final class Player: ObservableObject {
     private func advance(auto: Bool) {
         abortMix()
         if auto && repeatMode == .one {
+            finishListening()
             seek(to: 0)
             player.play()
             return
@@ -329,7 +385,8 @@ final class Player: ObservableObject {
         if let local = downloads?.localURL(for: item.id) {
             asset = AVURLAsset(url: local)
         } else if isOnline(), let client = ClientBox.shared.client {
-            let url = client.audioURL(itemId: item.id, quality: AppSettings.streamQuality)
+            let quality = AppSettings.streamQuality(expensiveNetwork: isExpensiveNetwork())
+            let url = client.audioURL(itemId: item.id, quality: quality, hls: !hlsFailed)
             asset = AVURLAsset(url: url, options: ["AVURLAssetHTTPHeaderFieldsKey": client.authHeaders])
         } else {
             return nil
@@ -343,14 +400,39 @@ final class Player: ObservableObject {
     private func load(autoplay: Bool) {
         guard let item = current else { return }
         abortMix()
-        guard let playerItem = makePlayerItem(for: item) else { return advance(auto: false) }
-
-        errorMessage = nil
+        if retriedId != item.id { retriedId = nil }
+        failedWhilePlaying = false
         // Only the restored track resumes mid-song; anything else starts at 0.
         let resumeAt = pendingResume?.id == item.id ? pendingResume?.time ?? 0 : 0
+        // Same song picked up where it was (stream retry): one listening session.
+        if listening?.item.id != item.id || resumeAt <= 1 { finishListening() }
+
+        let playerItem: AVPlayerItem
+        if let pre = preloaded, pre.id == item.id, pre.item.status != .failed, resumeAt == 0,
+           spare.currentItem === pre.item {
+            // Already buffered on the spare player: make it the main one.
+            preloaded = nil
+            playerItem = pre.item
+            let old = player
+            player = spare
+            spare = old
+            old.pause()
+            old.replaceCurrentItem(with: nil)
+            old.volume = 1
+            player.volume = gain(for: item)
+            player.automaticallyWaitsToMinimizeStalling = true
+            attachObservers()
+        } else {
+            dropPreload()
+            guard let made = makePlayerItem(for: item) else { return advance(auto: false) }
+            playerItem = made
+            player.volume = gain(for: item)
+            player.replaceCurrentItem(with: playerItem)
+        }
+
+        errorMessage = nil
         pendingResume = nil
         itemStatusObservation = observeStatus(of: playerItem, resumeAt: resumeAt, autoplay: autoplay)
-        player.replaceCurrentItem(with: playerItem)
         currentTime = resumeAt
         duration = item.duration ?? 0
         if autoplay {
@@ -372,6 +454,8 @@ final class Player: ObservableObject {
                 let message = Self.describe(it.error)
                 Task { @MainActor in
                     guard let self, self.player.currentItem === it else { return }
+                    if self.retryStream() { return }
+                    self.failedWhilePlaying = self.isPlaying && self.isStreaming
                     self.errorMessage = message
                     self.isPlaying = false
                     self.onStreamFailure()
@@ -405,6 +489,120 @@ final class Player: ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try? session.setCategory(.playback, mode: .default, policy: .longFormAudio)
         try? session.setActive(true)
+    }
+
+    // MARK: - Streaming
+
+    private var isStreaming: Bool {
+        guard let id = current?.id else { return false }
+        return downloads?.localURL(for: id) == nil
+    }
+
+    /// A stream failed: try once more from the same point (as progressive
+    /// MP3 if it was HLS, in case the server's HLS is the problem).
+    private func retryStream() -> Bool {
+        guard let item = current, isStreaming, isOnline(), retriedId != item.id else { return false }
+        retriedId = item.id
+        hlsFailed = true
+        let wasPlaying = isPlaying
+        pendingResume = (item.id, currentTime)
+        load(autoplay: wasPlaying || currentTime < 1)
+        return true
+    }
+
+    /// The server is reachable again: a stream that died mid-song carries on.
+    func connectionRestored() {
+        guard failedWhilePlaying, let item = current, errorMessage != nil else { return }
+        failedWhilePlaying = false
+        retriedId = nil
+        pendingResume = (item.id, currentTime)
+        load(autoplay: true)
+    }
+
+    /// Near the end of a track, loads the next one on the spare player.
+    private func preloadTick() {
+        guard mix == nil, isPlaying, duration > 0, let ni = nextIndexForMix() else { return }
+        let next = queue[ni]
+        guard preloaded?.id != next.id else { return }
+        let local = downloads?.localURL(for: next.id) != nil
+        guard duration - currentTime < (local ? 10 : 40), duration - currentTime > 0.5,
+              let item = makePlayerItem(for: next) else { return }
+        spare.pause()
+        spare.volume = gain(for: next)
+        spare.automaticallyWaitsToMinimizeStalling = true
+        spare.replaceCurrentItem(with: item)
+        preloaded = (next.id, item)
+    }
+
+    private func dropPreload() {
+        guard preloaded != nil else { return }
+        preloaded = nil
+        if mix == nil { spare.replaceCurrentItem(with: nil) }
+    }
+
+    // MARK: - Listening history
+
+    /// Every 0.25 s: adds the time actually played to the current song.
+    private func trackListening() {
+        guard let item = current else { return }
+        if listening?.item.id != item.id {
+            finishListening()
+            listening = Listening(item: item, startedAt: Date(), lastTime: currentTime)
+            return
+        }
+        guard isPlaying, var l = listening else {
+            listening?.lastTime = currentTime
+            if var l = listening, l.started, !l.paused {
+                l.paused = true
+                listening = l
+                report(.progress, l, paused: true)
+            }
+            return
+        }
+        if !l.started {
+            l.started = true
+            l.transcoding = isStreaming && AppSettings.streamQuality(expensiveNetwork: isExpensiveNetwork()) != .original
+            report(.start, l)
+        } else if l.paused || l.seconds - l.lastProgress >= 30 {
+            l.paused = false
+            l.lastProgress = l.seconds
+            report(.progress, l)
+        }
+        let delta = currentTime - l.lastTime
+        // Seeks jump; only count normal progress.
+        if delta > 0, delta < 1.5 { l.seconds += delta }
+        l.lastTime = currentTime
+        if l.seconds - l.lastSaved >= 10 {
+            l.lastSaved = l.seconds
+            PlayHistory.shared.saveInProgress(l.item, seconds: l.seconds, startedAt: l.startedAt)
+        }
+        listening = l
+    }
+
+    private func saveListening() {
+        guard let l = listening, l.seconds > 0 else { return }
+        PlayHistory.shared.saveInProgress(l.item, seconds: l.seconds, startedAt: l.startedAt)
+    }
+
+    private func finishListening() {
+        guard let l = listening else { return }
+        listening = nil
+        if l.started { report(.stopped, l) }
+        let live = acceptedSessions.remove(l.sessionId) != nil
+        PlayHistory.shared.commit(l.item, seconds: l.seconds, startedAt: l.startedAt, reportedLive: live)
+    }
+
+    /// Keeps the server's session in step (fire and forget).
+    private func report(_ kind: JellyfinClient.PlaybackReport, _ l: Listening, paused: Bool = false) {
+        guard AppSettings.reportPlays, isOnline(), let client = ClientBox.shared.client else { return }
+        let id = l.item.id, session = l.sessionId, position = l.lastTime, transcoding = l.transcoding
+        Task { [weak self] in
+            do {
+                try await client.report(kind, itemId: id, position: position, isPaused: paused,
+                                        playSessionId: session, transcoding: transcoding)
+                if kind == .start { self?.acceptedSessions.insert(session) }
+            } catch {}
+        }
     }
 
     // MARK: - Automix
@@ -461,14 +659,25 @@ final class Player: ObservableObject {
     }
 
     private func prepareMix(_ plan: MixPlan, nextIndex: Int) {
-        guard queue.indices.contains(nextIndex), queue[nextIndex].id == plan.toId,
-              let item = makePlayerItem(for: queue[nextIndex]) else { return }
-        spare.pause()
-        spare.volume = 0
-        spare.automaticallyWaitsToMinimizeStalling = !plan.beatSync
-        spare.replaceCurrentItem(with: item)
-        mix = MixState(plan: plan, item: item)
-        mixItemObservation = item.observe(\.status, options: [.new]) { [weak self] it, _ in
+        guard queue.indices.contains(nextIndex), queue[nextIndex].id == plan.toId else { return }
+        let item: AVPlayerItem
+        if let pre = preloaded, pre.id == plan.toId, pre.item.status != .failed, spare.currentItem === pre.item {
+            // Already loading for a plain start: the mix takes it over.
+            item = pre.item
+            spare.pause()
+            spare.volume = 0
+            spare.automaticallyWaitsToMinimizeStalling = !plan.beatSync
+        } else {
+            guard let made = makePlayerItem(for: queue[nextIndex]) else { return }
+            item = made
+            spare.pause()
+            spare.volume = 0
+            spare.automaticallyWaitsToMinimizeStalling = !plan.beatSync
+            spare.replaceCurrentItem(with: item)
+        }
+        preloaded = nil
+        mix = MixState(plan: plan, item: item, gainA: gain(for: current), gainB: gain(for: queue[nextIndex]))
+        mixItemObservation = item.observe(\.status, options: [.initial, .new]) { [weak self] it, _ in
             let status = it.status
             Task { @MainActor in
                 guard let self, self.mix?.item === it else { return }
@@ -557,8 +766,8 @@ final class Player: ObservableObject {
             if forceEnd { p = 1 }
             p = max(0, min(1, p))
             // Equal-power crossfade.
-            incoming.volume = Float(sin(p * .pi / 2))
-            outgoing.volume = Float(cos(p * .pi / 2))
+            incoming.volume = Float(sin(p * .pi / 2)) * m.gainB
+            outgoing.volume = Float(cos(p * .pi / 2)) * m.gainA
             if p >= 0.5, !m.swapped {
                 guard swapToIncoming(m) else { return abortMix() }
                 m.swapped = true
@@ -568,7 +777,7 @@ final class Player: ObservableObject {
                 spare.replaceCurrentItem(with: nil)
                 spare.volume = 1
                 spare.automaticallyWaitsToMinimizeStalling = true
-                player.volume = 1
+                player.volume = m.gainB
                 m.stage = .settling(since: Date())
             }
             mix = m
@@ -622,8 +831,24 @@ final class Player: ObservableObject {
         spare.replaceCurrentItem(with: nil)
         spare.volume = 1
         spare.automaticallyWaitsToMinimizeStalling = true
-        player.volume = 1
+        player.volume = gain(for: current)
         endMix()
+    }
+
+    // MARK: - Loudness
+
+    /// Player volume that brings the track to about -14 LUFS (like
+    /// Spotify's normal level). AVPlayer can only turn down, so quieter
+    /// songs play at full volume.
+    private func gain(for item: BaseItem?) -> Float {
+        guard AppSettings.normalizeVolume, let g = item?.normalizationGain, g.isFinite else { return 1 }
+        return Float(min(1, max(0.05, pow(10, (g + 4) / 20))))
+    }
+
+    /// The setting changed: apply it to the song playing now.
+    func applyNormalization() {
+        guard mix == nil else { return }
+        player.volume = gain(for: current)
     }
 
     /// The queue changed: drop a mix that hasn't handed over yet.
@@ -655,6 +880,12 @@ final class Player: ObservableObject {
             info[MPMediaItemPropertyArtwork] = nowArtwork.artwork
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+    }
+
+    /// A cover was replaced: show the new one on the lock screen.
+    func refreshArtwork() {
+        nowArtwork = nil
+        if let item = current { loadNowPlayingArtwork(for: item) }
     }
 
     private func loadNowPlayingArtwork(for item: BaseItem) {

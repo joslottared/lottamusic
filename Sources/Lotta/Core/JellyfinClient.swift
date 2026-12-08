@@ -122,7 +122,7 @@ struct JellyfinClient: Sendable {
     func albums() async throws -> [BaseItem] {
         try await items([
             "IncludeItemTypes": "MusicAlbum", "Recursive": "true",
-            "SortBy": "SortName", "SortOrder": "Ascending", "Fields": "ChildCount",
+            "SortBy": "SortName", "SortOrder": "Ascending", "Fields": "ChildCount,Genres",
         ])
     }
 
@@ -154,7 +154,7 @@ struct JellyfinClient: Sendable {
             try Task.checkCancellation()
             let r: ItemsResponse = try await get("Items", [
                 "userId": creds.userId, "IncludeItemTypes": "Audio", "Recursive": "true",
-                "SortBy": "Album,ParentIndexNumber,IndexNumber,SortName",
+                "SortBy": "Album,ParentIndexNumber,IndexNumber,SortName", "Fields": "Genres",
                 "StartIndex": "\(all.count)", "Limit": "\(pageSize)",
             ])
             all += r.items
@@ -169,6 +169,86 @@ struct JellyfinClient: Sendable {
             "searchTerm": term, "IncludeItemTypes": "MusicArtist,MusicAlbum,Audio,Playlist",
             "Recursive": "true", "Limit": "60",
         ])
+    }
+
+    /// Every track of a genre (by name), album by album.
+    func tracks(genre: String) async throws -> [BaseItem] {
+        try await items([
+            "Genres": genre, "IncludeItemTypes": "Audio", "Recursive": "true",
+            "SortBy": "AlbumArtist,Album,ParentIndexNumber,IndexNumber,SortName", "Limit": "3000",
+        ])
+    }
+
+    /// External ids (MusicBrainz…) the server knows for some items, by item id.
+    func providerIds(itemIds: [String]) async throws -> [String: [String: String]] {
+        struct Item: Decodable { let Id: String; let ProviderIds: [String: String]? }
+        struct Response: Decodable { let Items: [Item] }
+        let r: Response = try await get("Items", [
+            "userId": creds.userId, "Ids": itemIds.joined(separator: ","), "Fields": "ProviderIds",
+        ])
+        return Dictionary(r.Items.map { ($0.Id, $0.ProviderIds ?? [:]) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    // MARK: - Images
+
+    /// The item's cover at full size, or nil when it has none.
+    func primaryImage(itemId: String) async throws -> Data? {
+        var req = authorizedRequest(url("Items/\(itemId)/Images/Primary"))
+        req.timeoutInterval = 30
+        let (data, resp) = try await URLSession.shared.data(for: req)
+        if (resp as? HTTPURLResponse)?.statusCode == 404 { return nil }
+        try Self.check(resp)
+        return data
+    }
+
+    /// Replaces the item's cover on the server (needs permission to edit).
+    /// Jellyfin takes the image base64-encoded in the body.
+    func uploadPrimaryImage(itemId: String, jpeg: Data) async throws {
+        var req = authorizedRequest(url("Items/\(itemId)/Images/Primary"))
+        req.httpMethod = "POST"
+        req.timeoutInterval = 60
+        req.setValue("image/jpeg", forHTTPHeaderField: "Content-Type")
+        req.httpBody = jpeg.base64EncodedData()
+        let (_, resp) = try await URLSession.shared.data(for: req)
+        try Self.check(resp)
+    }
+
+    func deletePrimaryImage(itemId: String) async throws {
+        _ = try await send("DELETE", "Items/\(itemId)/Images/Primary")
+    }
+
+    /// Songs that go well with an item (song, album, artist or playlist),
+    /// picked by the server from genres and artists.
+    func instantMix(itemId: String, limit: Int = 100) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("Items/\(itemId)/InstantMix", [
+            "userId": creds.userId, "Limit": "\(limit)",
+        ])
+        return r.items.filter(\.isTrack)
+    }
+
+    // MARK: - Favorites
+
+    /// Your favorite songs, albums and artists.
+    func favorites() async throws -> [BaseItem] {
+        async let items = items([
+            "Filters": "IsFavorite", "IncludeItemTypes": "Audio,MusicAlbum", "Recursive": "true",
+            "SortBy": "SortName", "SortOrder": "Ascending", "Fields": "ChildCount,Genres",
+        ])
+        async let artists: ItemsResponse = get("Artists", [
+            "userId": creds.userId, "IsFavorite": "true", "SortBy": "SortName", "SortOrder": "Ascending",
+        ])
+        let (a, b) = try await (items, artists)
+        return a + b.items
+    }
+
+    func setFavorite(_ itemId: String, _ on: Bool) async throws {
+        let method = on ? "POST" : "DELETE"
+        do {
+            // Jellyfin 10.9+.
+            _ = try await send(method, "UserFavoriteItems/\(itemId)", ["userId": creds.userId])
+        } catch JellyfinError.badStatus(404) {
+            _ = try await send(method, "Users/\(creds.userId)/FavoriteItems/\(itemId)")
+        }
     }
 
     // MARK: - Playlists
@@ -270,9 +350,15 @@ struct JellyfinClient: Sendable {
     }
 
     /// Direct-plays formats iOS supports (FLAC, ALAC, AAC, MP3, WAV); anything
-    /// else (Opus, Vorbis, …) or above the bitrate cap is transcoded to MP3.
-    func audioURL(itemId: String, quality: AudioQuality) -> URL {
-        url("Audio/\(itemId)/universal", [
+    /// else (Opus, Vorbis, …) or above the bitrate cap is transcoded.
+    ///
+    /// `hls` (streaming): transcodes come back as HLS (AAC segments), which
+    /// AVPlayer can seek right away — the server restarts the transcode at
+    /// the requested segment. Without it (downloads, or the fallback when a
+    /// server's HLS fails) transcodes are one progressive MP3 that can't be
+    /// seeked until it has fully buffered. Direct play is a plain file either way.
+    func audioURL(itemId: String, quality: AudioQuality, hls: Bool = false) -> URL {
+        var q = [
             "UserId": creds.userId,
             "DeviceId": Self.deviceId,
             // Jellyfin 10.11 rejects the legacy "api_key" by default; "ApiKey" is current.
@@ -280,10 +366,125 @@ struct JellyfinClient: Sendable {
             "ApiKey": creds.token,
             "MaxStreamingBitrate": "\(quality.maxBitrate)",
             "Container": "mp3,aac,m4a|aac,m4b|aac,m4a|alac,flac,alac,wav",
-            "TranscodingContainer": "mp3",
-            "TranscodingProtocol": "http",
-            "AudioCodec": "mp3",
+        ]
+        if hls {
+            q["TranscodingContainer"] = "ts"
+            q["TranscodingProtocol"] = "hls"
+            q["AudioCodec"] = "aac"
+        } else {
+            q["TranscodingContainer"] = "mp3"
+            q["TranscodingProtocol"] = "http"
+            q["AudioCodec"] = "mp3"
+        }
+        return url("Audio/\(itemId)/universal", q)
+    }
+
+    // MARK: - Play counts
+
+    /// Counts a play on the server (play count +1, last played date), so
+    /// Jellyfin and its other apps know what you listen to in Lotta.
+    func markPlayed(itemId: String, at date: Date) async throws {
+        let when = ISO8601DateFormatter().string(from: date)
+        do {
+            // Jellyfin 10.9+.
+            _ = try await send("POST", "UserPlayedItems/\(itemId)", ["userId": creds.userId, "datePlayed": when])
+        } catch JellyfinError.badStatus(404) {
+            // Older servers.
+            _ = try await send("POST", "Users/\(creds.userId)/PlayedItems/\(itemId)", ["datePlayed": when])
+        }
+    }
+
+    // MARK: - Playback sessions
+
+    enum PlaybackReport: String { case start = "", progress = "/Progress", stopped = "/Stopped" }
+
+    /// Tells the server what's playing (Sessions/Playing…). Shows Lotta in
+    /// the dashboard, and lets plugins like Playback Reporting log the play.
+    func report(_ kind: PlaybackReport, itemId: String, position: TimeInterval, isPaused: Bool = false,
+                playSessionId: String, transcoding: Bool) async throws {
+        _ = try await send("POST", "Sessions/Playing" + kind.rawValue, json: [
+            "ItemId": itemId,
+            "MediaSourceId": itemId,
+            "PlaySessionId": playSessionId,
+            "PositionTicks": Int64(max(0, position) * 10_000_000),
+            "IsPaused": isPaused,
+            "CanSeek": true,
+            "PlayMethod": transcoding ? "Transcode" : "DirectPlay",
+        ] as [String: Any])
+    }
+
+    // MARK: - Playback Reporting plugin
+
+    struct ReportedPlay: Sendable {
+        var itemId: String
+        /// As the plugin stores it (server local time, "yyyy-MM-dd HH:mm:ss…").
+        var rawDate: String
+        var seconds: Double
+    }
+
+    enum PluginError: Error { case notAdmin, missing }
+
+    /// Music plays the Playback Reporting plugin logged for you in other
+    /// apps, after `since` (one of its raw dates). Needs an admin account.
+    func pluginPlays(since: String, limit: Int = 5000) async throws -> [ReportedPlay] {
+        struct Response: Decodable { let results: [[String]]? }
+        let uid = creds.userId.replacingOccurrences(of: "-", with: "").lowercased()
+        let safeSince = since.filter { $0.isNumber || " -:.".contains($0) }
+        let sql = """
+        SELECT DateCreated, ItemId, PlayDuration FROM PlaybackActivity \
+        WHERE lower(replace(UserId, '-', '')) = '\(uid.filter(\.isHexDigit))' AND ItemType = 'Audio' \
+        AND ClientName <> '\(Self.clientName)' AND DateCreated > '\(safeSince)' \
+        ORDER BY DateCreated LIMIT \(limit)
+        """
+        let data: Data
+        do {
+            data = try await send("POST", "user_usage_stats/submit_custom_query",
+                                  json: ["CustomQueryString": sql, "ReplaceUserId": false])
+        } catch JellyfinError.badStatus(let code) where code == 403 {
+            throw PluginError.notAdmin
+        } catch JellyfinError.unauthorized {
+            throw PluginError.notAdmin
+        } catch JellyfinError.badStatus(404) {
+            throw PluginError.missing
+        }
+        let rows = try JSONDecoder().decode(Response.self, from: data).results ?? []
+        return rows.compactMap { r in
+            guard r.count >= 3, !r[1].isEmpty else { return nil }
+            return ReportedPlay(itemId: r[1].replacingOccurrences(of: "-", with: "").lowercased(),
+                                rawDate: r[0], seconds: Double(r[2]) ?? 0)
+        }
+    }
+
+    /// Metadata for a list of track ids (missing ones are skipped).
+    func tracks(ids: [String]) async throws -> [BaseItem] {
+        var out: [BaseItem] = []
+        for start in stride(from: 0, to: ids.count, by: 100) {
+            let chunk = ids[start..<min(start + 100, ids.count)]
+            out += try await items(["Ids": chunk.joined(separator: ",")])
+        }
+        return out
+    }
+
+    /// Your most played tracks according to the server (every app counts).
+    func mostPlayed(limit: Int) async throws -> [(item: BaseItem, plays: Int)] {
+        struct Entry: Decodable {
+            let item: BaseItem
+            let plays: Int
+            private struct UserData: Decodable { let PlayCount: Int? }
+            private enum Keys: String, CodingKey { case UserData }
+            init(from decoder: Decoder) throws {
+                item = try BaseItem(from: decoder)
+                let c = try decoder.container(keyedBy: Keys.self)
+                plays = (try? c.decode(UserData.self, forKey: .UserData))?.PlayCount ?? 0
+            }
+        }
+        struct Response: Decodable { let Items: [Entry] }
+        let r: Response = try await get("Items", [
+            "userId": creds.userId, "IncludeItemTypes": "Audio", "Recursive": "true",
+            "Filters": "IsPlayed", "SortBy": "PlayCount,DatePlayed", "SortOrder": "Descending",
+            "Limit": "\(limit)", "Fields": "UserData",
         ])
+        return r.Items.map { ($0.item, $0.plays) }
     }
 }
 

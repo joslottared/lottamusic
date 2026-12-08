@@ -31,6 +31,7 @@ struct ArtworkView: View {
     var size: Int = ArtworkSize.small
     var cornerRadius: CGFloat = 8
     @State private var image: UIImage?
+    @ObservedObject private var custom = CustomArtwork.shared
 
     var body: some View {
         Color(.secondarySystemFill)
@@ -45,7 +46,7 @@ struct ArtworkView: View {
                 }
             }
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .task(id: itemId) {
+            .task(id: "\(itemId ?? "")#\(custom.stamp(itemId))") {
                 guard let itemId else { image = nil; return }
                 image = await ArtworkCache.shared.image(for: itemId, size: size)
             }
@@ -98,6 +99,7 @@ struct TrackRow: View {
     @EnvironmentObject private var downloads: DownloadManager
     @ObservedObject private var playback = PlaybackSignal.shared
     @EnvironmentObject private var network: NetworkMonitor
+    @EnvironmentObject private var favorites: FavoritesStore
 
     private var isCurrent: Bool { playback.currentId == track.id }
     private var isAvailable: Bool { network.isOnline || downloads.isDownloaded(track.id) }
@@ -135,6 +137,9 @@ struct TrackRow: View {
             }
 
             Spacer(minLength: 8)
+            if favorites.isFavorite(track.id) {
+                Image(systemName: "heart.fill").font(.caption2).foregroundStyle(.tint)
+            }
             DownloadIndicator(state: downloads.state(for: track.id))
             if let d = track.duration {
                 Text(formatTime(d))
@@ -152,10 +157,16 @@ struct TrackContextMenu: ViewModifier {
     /// Used only for actions: not observed, so playback progress doesn't redraw this view.
     private var player: Player { AppModel.shared.player }
     @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var favorites: FavoritesStore
     @State private var addToPlaylist = false
 
     func body(content: Content) -> some View {
         content.contextMenu {
+            FavoriteButton(item: track)
+            Button { Task { await Mixes.play(from: track) } } label: {
+                Label("Mix a partir de esta", systemImage: "dot.radiowaves.left.and.right")
+            }
+            Divider()
             Button { player.playNext(track) } label: {
                 Label("Reproducir a continuación", systemImage: "text.insert")
             }
@@ -176,6 +187,17 @@ struct TrackContextMenu: ViewModifier {
                 }
             }
         }
+        // Swipe right: full swipe plays next; the second button appends to the queue.
+        .swipeActions(edge: .leading, allowsFullSwipe: true) {
+            Button { player.playNext(track) } label: {
+                Label("Siguiente", systemImage: "text.insert")
+            }
+            .tint(.indigo)
+            Button { player.addToQueue(track) } label: {
+                Label("A la cola", systemImage: "text.append")
+            }
+            .tint(.orange)
+        }
         .sheet(isPresented: $addToPlaylist) { AddToPlaylistView(tracks: [track]) }
     }
 }
@@ -195,6 +217,35 @@ extension View {
                 AlbumView(album: item)
             }
         }
+    }
+}
+
+/// ♥ / Ya no me gusta, for menus.
+struct FavoriteButton: View {
+    let item: BaseItem
+    @EnvironmentObject private var favorites: FavoritesStore
+
+    var body: some View {
+        let on = favorites.isFavorite(item.id)
+        Button { favorites.toggle(item) } label: {
+            Label(on ? "Ya no me gusta" : "Me gusta", systemImage: on ? "heart.slash" : "heart")
+        }
+    }
+}
+
+/// Toolbar heart for albums and artists.
+struct FavoriteToolbarButton: View {
+    let item: BaseItem
+    @EnvironmentObject private var favorites: FavoritesStore
+
+    var body: some View {
+        let on = favorites.isFavorite(item.id)
+        Button { favorites.toggle(item) } label: {
+            Image(systemName: on ? "heart.fill" : "heart")
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .sensoryFeedback(.selection, trigger: on)
+        .accessibilityLabel(on ? "Ya no me gusta" : "Me gusta")
     }
 }
 

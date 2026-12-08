@@ -1,6 +1,6 @@
 import SwiftUI
 
-private enum NowPlayingPanel { case artwork, lyrics, queue }
+private enum NowPlayingPanel { case artwork, lyrics, queue, credits }
 
 struct ShareRequest: Identifiable {
     let id = UUID()
@@ -11,6 +11,7 @@ struct ShareRequest: Identifiable {
 struct NowPlayingView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var favorites: FavoritesStore
     @State private var panel: NowPlayingPanel = .artwork
     @State private var lyrics: Lyrics?
     @State private var lyricsLoaded = false
@@ -21,6 +22,8 @@ struct NowPlayingView: View {
     @State private var dragAxis: Axis?
     @State private var skipCount = 0
     @State private var addToPlaylist: BaseItem?
+    @AppStorage(MusicBrainz.settingKey) private var musicInfo = true
+    @ObservedObject private var custom = CustomArtwork.shared
     @Environment(\.dismiss) private var dismiss
 
     /// One drag, two meanings, decided by the first movement:
@@ -84,7 +87,11 @@ struct NowPlayingView: View {
                         .padding(.bottom, 8)
 
                     if panel != .artwork, let item {
-                        compactHeader(item).padding(.bottom, 8)
+                        compactHeader(item)
+                            .padding(.bottom, 8)
+                            .onTapGesture {
+                                withAnimation(.easeInOut(duration: 0.25)) { panel = .artwork }
+                            }
                     }
                 }
                 .contentShape(Rectangle())
@@ -101,6 +108,11 @@ struct NowPlayingView: View {
                             .opacity(1 - min(0.5, abs(swipeOffset) / 400))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
+                            // Tap the cover: credits and covers.
+                            .onTapGesture {
+                                guard musicInfo, item != nil else { return }
+                                withAnimation(.easeInOut(duration: 0.25)) { panel = .credits }
+                            }
                             .gesture(playerDrag)
                     case .lyrics:
                         LyricsView(lyrics: lyrics, loaded: lyricsLoaded) { selection in
@@ -108,6 +120,8 @@ struct NowPlayingView: View {
                         }
                     case .queue:
                         QueueView()
+                    case .credits:
+                        if let item { MusicInfoView(item: item) }
                     }
                 }
                 .frame(maxHeight: .infinity)
@@ -140,7 +154,7 @@ struct NowPlayingView: View {
             AddToPlaylistView(tracks: [item])
                 .environment(\.colorScheme, .light)
         }
-        .task(id: item?.id) {
+        .task(id: "\(item?.id ?? "")#\(custom.stamp(item?.artworkItemId))") {
             lyrics = nil
             lyricsLoaded = false
             guard let item else { return }
@@ -173,7 +187,28 @@ struct NowPlayingView: View {
                 Text(item.trackArtist).font(.title3).opacity(0.7).lineLimit(1)
             }
             Spacer()
+            let liked = favorites.isFavorite(item.id)
+            Button { favorites.toggle(item) } label: {
+                Image(systemName: liked ? "heart.fill" : "heart")
+                    .font(.body.weight(.bold))
+                    .contentTransition(.symbolEffect(.replace))
+                    .frame(width: 32, height: 32)
+                    .background(.white.opacity(0.15), in: Circle())
+            }
+            .buttonStyle(.plain)
+            .sensoryFeedback(.selection, trigger: liked)
+            .accessibilityLabel(liked ? "Ya no me gusta" : "Me gusta")
             Menu {
+                Button { Task { await Mixes.play(from: item) } } label: {
+                    Label("Mix a partir de esta", systemImage: "dot.radiowaves.left.and.right")
+                }
+                if musicInfo {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.25)) { panel = .credits }
+                    } label: {
+                        Label("Créditos", systemImage: "info.circle")
+                    }
+                }
                 Button { addToPlaylist = item } label: {
                     Label("Añadir a playlist…", systemImage: "music.note.list")
                 }
@@ -325,6 +360,7 @@ struct QueueView: View {
                         }
                     }
                 }
+                .onMove { player.moveUpNext(from: $0, to: $1) }
                 .listRowBackground(Color.clear)
             } header: {
                 Text("A continuación").font(.headline).foregroundStyle(.white)

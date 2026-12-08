@@ -26,6 +26,10 @@ final class DownloadManager: NSObject, ObservableObject {
     @Published private(set) var playlistInfo: [String: BaseItem] = [:]
     /// Ordered track ids of each downloaded playlist.
     private var playlistTracks: [String: [String]] = [:]
+    /// Tracks Lotta downloaded on its own (automatic downloads). They can be
+    /// replaced when your taste changes; anything you download yourself
+    /// is never touched.
+    @Published private(set) var autoIds: Set<String> = []
 
     /// Set by the AppDelegate when iOS wakes us for background session events.
     var backgroundCompletion: (() -> Void)?
@@ -36,6 +40,7 @@ final class DownloadManager: NSObject, ObservableObject {
         var albums: [String: BaseItem]
         var playlists: [String: BaseItem]?
         var playlistTracks: [String: [String]]?
+        var autoIds: Set<String>?
     }
 
     private static let manifestName = "downloads.json"
@@ -56,6 +61,7 @@ final class DownloadManager: NSObject, ObservableObject {
             albumInfo = m.albums
             playlistInfo = m.playlists ?? [:]
             playlistTracks = m.playlistTracks ?? [:]
+            autoIds = m.autoIds ?? []
         }
     }
 
@@ -66,7 +72,7 @@ final class DownloadManager: NSObject, ObservableObject {
             let running = Set(tasks.compactMap(\.taskDescription))
             Task { @MainActor in
                 for (id, item) in self.pending where !running.contains(id) {
-                    self.startTask(item)
+                    self.startTask(item, auto: self.autoIds.contains(id))
                 }
             }
         }
@@ -74,7 +80,8 @@ final class DownloadManager: NSObject, ObservableObject {
 
     private func save() {
         Storage.writeJSON(Manifest(downloaded: downloaded, pending: pending, albums: albumInfo,
-                                    playlists: playlistInfo, playlistTracks: playlistTracks), Self.manifestName)
+                                    playlists: playlistInfo, playlistTracks: playlistTracks,
+                                    autoIds: autoIds), Self.manifestName)
     }
 
     // MARK: - Queries
@@ -128,7 +135,7 @@ final class DownloadManager: NSObject, ObservableObject {
         for d in downloaded.values {
             let t = d.item
             guard let albumId = t.albumId, byAlbum[albumId] == nil else { continue }
-            if viaPlaylist.contains(t.id) && albumInfo[albumId] == nil { continue }
+            if (viaPlaylist.contains(t.id) || autoIds.contains(t.id)) && albumInfo[albumId] == nil { continue }
             byAlbum[albumId] = albumInfo[albumId] ?? BaseItem(
                 id: albumId, name: t.album, type: "MusicAlbum",
                 albumArtist: t.albumArtist ?? t.artists?.first, productionYear: t.productionYear)
@@ -146,9 +153,46 @@ final class DownloadManager: NSObject, ObservableObject {
 
     var totalBytes: Int64 { downloaded.values.reduce(0) { $0 + $1.bytes } }
 
+    /// Automatic downloads, most recent first.
+    var autoTracks: [BaseItem] {
+        autoIds.compactMap { downloaded[$0] }.sorted { $0.date > $1.date }.map(\.item)
+    }
+
+    var autoBytes: Int64 { autoIds.reduce(0) { $0 + (downloaded[$1]?.bytes ?? 0) } }
+
+    func bytes(of id: String) -> Int64? { downloaded[id]?.bytes }
+
+    /// Queues automatic downloads. Tracks already on the phone are skipped.
+    func autoDownload(_ tracks: [BaseItem]) {
+        var artworkIds = Set<String>()
+        for t in tracks where downloaded[t.id] == nil && pending[t.id] == nil {
+            autoIds.insert(t.id)
+            pending[t.id] = t
+            failed.remove(t.id)
+            startTask(t, auto: true)
+            artworkIds.insert(t.artworkItemId)
+            Task.detached(priority: .utility) { _ = await LyricsStore.shared.lyrics(for: t) }
+        }
+        for id in artworkIds {
+            Task.detached(priority: .utility) {
+                _ = await ArtworkCache.shared.image(for: id, size: ArtworkSize.small)
+                _ = await ArtworkCache.shared.image(for: id, size: ArtworkSize.large)
+            }
+        }
+        save()
+    }
+
+    /// An automatic download becomes yours: it stays until you delete it.
+    func keep(_ ids: [String]) {
+        for id in ids { autoIds.remove(id) }
+        save()
+    }
+
     // MARK: - Actions
 
     func download(_ tracks: [BaseItem], album: BaseItem? = nil, playlist: BaseItem? = nil) {
+        // Downloading something yourself makes automatic copies yours.
+        for t in tracks { autoIds.remove(t.id) }
         if let album { albumInfo[album.id] = album }
         if let playlist {
             playlistInfo[playlist.id] = playlist
@@ -173,10 +217,16 @@ final class DownloadManager: NSObject, ObservableObject {
         save()
     }
 
-    private func startTask(_ item: BaseItem) {
+    private func startTask(_ item: BaseItem, auto: Bool = false) {
         guard let client = ClientBox.shared.client else { return }
         let url = client.audioURL(itemId: item.id, quality: AppSettings.downloadQuality)
-        let task = session.downloadTask(with: client.authorizedRequest(url))
+        var request = client.authorizedRequest(url)
+        // Automatic downloads wait for Wi-Fi when that's what you chose.
+        if auto && AutoDownloadSettings.wifiOnly {
+            request.allowsExpensiveNetworkAccess = false
+            request.allowsConstrainedNetworkAccess = false
+        }
+        let task = session.downloadTask(with: request)
         task.taskDescription = item.id
         task.resume()
     }
@@ -189,6 +239,7 @@ final class DownloadManager: NSObject, ObservableObject {
         for id in ids {
             pending[id] = nil
             progress[id] = nil
+            if downloaded[id] == nil { autoIds.remove(id) }
         }
         save()
     }
@@ -200,6 +251,7 @@ final class DownloadManager: NSObject, ObservableObject {
                 try? FileManager.default.removeItem(at: Storage.downloads.appendingPathComponent(d.fileName))
             }
             failed.remove(id)
+            autoIds.remove(id)
         }
         save()
     }
@@ -286,6 +338,7 @@ final class DownloadManager: NSObject, ObservableObject {
         albumInfo = [:]
         playlistInfo = [:]
         playlistTracks = [:]
+        autoIds = []
         try? FileManager.default.removeItem(at: Storage.downloads)
         try? FileManager.default.createDirectory(at: Storage.downloads, withIntermediateDirectories: true)
         save()
@@ -307,6 +360,7 @@ final class DownloadManager: NSObject, ObservableObject {
     fileprivate func markFailed(_ id: String) {
         guard pending.removeValue(forKey: id) != nil else { return }
         progress[id] = nil
+        if autoIds.remove(id) != nil { save(); return } // Retried on the next automatic pass.
         failed.insert(id)
         save()
     }

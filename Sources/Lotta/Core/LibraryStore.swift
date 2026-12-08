@@ -239,6 +239,42 @@ final class LibraryStore: ObservableObject {
 
     func album(id: String) -> BaseItem? { albums.first { $0.id == id } }
 
+    // MARK: - Genres
+
+    struct Genre: Identifiable, Hashable {
+        var name: String
+        var albums: [BaseItem]
+        var id: String { name }
+    }
+
+    /// Genres of the given albums (from their tags), most albums first.
+    func genres(of albums: [BaseItem]) -> [Genre] {
+        var byName: [String: (name: String, albums: [BaseItem])] = [:]
+        for album in albums {
+            var seen = Set<String>()
+            for raw in album.genres ?? self.album(id: album.id)?.genres ?? [] {
+                let name = raw.trimmingCharacters(in: .whitespaces)
+                let key = Self.fold(name)
+                guard !name.isEmpty, seen.insert(key).inserted else { continue }
+                byName[key, default: (name, [])].albums.append(album)
+            }
+        }
+        return byName.values
+            .map { Genre(name: $0.name, albums: $0.albums) }
+            .sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
+
+    /// Every song of a genre: from the server when online, else the synced
+    /// tracklists of its albums.
+    func tracks(for genre: Genre) async -> [BaseItem] {
+        if AppModel.shared.network.isOnline, let client = ClientBox.shared.client,
+           let fetched = try? await client.tracks(genre: genre.name),
+           !fetched.isEmpty {
+            return fetched
+        }
+        return genre.albums.flatMap { cachedTracks(albumId: $0.id) }
+    }
+
     /// Cached tracklist (full album if we've seen it online, else downloaded tracks).
     func cachedTracks(albumId: String) -> [BaseItem] {
         if let t = tracksByAlbum[albumId], !t.isEmpty { return t }
@@ -398,6 +434,9 @@ final class NetworkMonitor: ObservableObject {
     @Published private(set) var hasNetwork = true
     @Published private(set) var serverReachable = true
     @Published private(set) var checking = false
+    /// Mobile data, a hotspot or Low Data Mode: no big automatic downloads,
+    /// and streaming uses the mobile-data quality.
+    @Published private(set) var isExpensive = false
 
     var isOnline: Bool { hasNetwork && serverReachable }
 
@@ -414,9 +453,11 @@ final class NetworkMonitor: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let ok = path.status == .satisfied
             let wifi = path.usesInterfaceType(.wifi) || path.usesInterfaceType(.wiredEthernet)
+            let expensive = path.isExpensive || path.isConstrained
             Task { @MainActor in
                 guard let self else { return }
                 self.hasNetwork = ok
+                if self.isExpensive != expensive { self.isExpensive = expensive }
                 self.onWifi = wifi
                 self.searchedThisNetwork = false
                 self.check()

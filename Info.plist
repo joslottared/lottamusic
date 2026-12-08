@@ -18,6 +18,18 @@
 		<key>NSAllowsArbitraryLoads</key>
 		<true/>
 	</dict>
+	<!-- lotta://favoritos, lotta://mix… for the Shortcuts app and Siri -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.lottamusic.lotta</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>lotta</string>
+			</array>
+		</dict>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Lotta se conecta a tu servidor Jellyfin en tu red local.</string>
 	<!-- TV via "Duplicar pantalla": the external display gets its own scene (lyrics) instead of a mirror -->
