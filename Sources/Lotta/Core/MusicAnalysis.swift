@@ -5,7 +5,8 @@ import AVFoundation
 /// phone by listening to the audio. Approximate: good enough to play along
 /// with, not a transcription.
 struct SongAnalysis: Codable, Sendable, Equatable {
-    static let currentVersion = 1
+    /// 2: beat times stored (chord grid).
+    static let currentVersion = 2
 
     struct Chord: Codable, Sendable, Equatable, Hashable {
         var start: Double
@@ -26,6 +27,8 @@ struct SongAnalysis: Codable, Sendable, Equatable {
     /// 0…1, from average loudness.
     var energy: Double
     var chords: [Chord]
+    /// Beat times, when the pulse is steady (cells of the chord grid).
+    var beats: [Double]?
 
     /// Chords in order of first appearance, most used first among ties (up to 12).
     var mainChords: [Chord] {
@@ -151,7 +154,8 @@ enum ChordDSP {
             tempo: beatsInfo?.hasSteadyBeat == true ? beatsInfo?.tempo ?? 0 : 0,
             steadyBeat: beatsInfo?.hasSteadyBeat ?? false,
             keyRoot: key.root, keyMinor: key.minor, keyConfidence: key.confidence,
-            energy: energyLevel, chords: chords)
+            energy: energyLevel, chords: chords,
+            beats: beatsInfo?.hasSteadyBeat == true ? beatsInfo?.beats : nil)
     }
 
     /// Per frame: 12 pitch-class energies (normalized), the same for the bass

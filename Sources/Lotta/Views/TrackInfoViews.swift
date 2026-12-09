@@ -199,64 +199,189 @@ struct TrackInfoSheet: View {
     }
 }
 
-/// Chord changes over time: the current and next chord in big while the song
-/// plays, and the whole list (tap one to jump there).
+/// The chords as a grid that moves with the song, like a chord chart: one
+/// cell per beat, four per row (a bar). The chord shows where it changes;
+/// the cell playing now lights up. Tap a cell to jump there.
 struct ChordTimelineView: View {
     let track: BaseItem
     let analysis: SongAnalysis
     @EnvironmentObject private var player: Player
     @AppStorage(MusicAnalysisSettings.notationKey) private var notation = "letters"
+    @State private var cells: [Cell] = []
+    /// Last time reported by the player and when, to move smoothly between updates.
+    @State private var anchor: (time: TimeInterval, date: Date) = (0, .distantPast)
 
+    struct Cell: Identifiable {
+        var id: Int
+        var start: Double
+        var end: Double
+        var chord: SongAnalysis.Chord?
+        /// The chord changes here (or it's the first cell of a row).
+        var label: Bool
+    }
+
+    private static let perRow = 4
     private var isCurrent: Bool { player.current?.id == track.id }
 
     var body: some View {
         let solfege = notation == "solfege"
-        let chords = analysis.chords.filter { $0.root >= 0 }
-        let now = isCurrent ? analysis.chord(at: player.currentTime) : nil
-        let next = now.flatMap { n in chords.first { $0.start >= n.end - 0.01 } }
-        List {
-            Section {
-                if isCurrent {
-                    HStack(alignment: .lastTextBaseline) {
-                        Text(now.map { ChordNames.name($0, solfege: solfege) } ?? "–")
-                            .font(.system(size: 64, weight: .bold, design: .rounded))
-                            .contentTransition(.numericText())
-                            .animation(.snappy, value: now)
-                        Spacer()
-                        if let next {
-                            VStack(alignment: .trailing) {
-                                Text("Sigue").font(.caption).foregroundStyle(.secondary)
-                                Text(ChordNames.name(next, solfege: solfege)).font(.title.bold()).foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .padding(.vertical, 6)
-                } else {
-                    Button {
-                        player.play([track])
-                    } label: {
-                        Label("Reproducir para seguir los acordes", systemImage: "play.fill")
+        VStack(spacing: 0) {
+            if isCurrent {
+                TimelineView(.animation(minimumInterval: 1.0 / 20, paused: !player.isPlaying)) { ctx in
+                    let t = now(ctx.date)
+                    VStack(spacing: 0) {
+                        header(at: t, solfege: solfege)
+                        grid(at: t, solfege: solfege)
                     }
                 }
-            }
-            Section("Cambios") {
-                ForEach(chords, id: \.start) { c in
-                    HStack {
-                        Text(formatTime(c.start)).font(.subheadline.monospacedDigit()).foregroundStyle(.secondary)
-                            .frame(width: 52, alignment: .leading)
-                        Text(ChordNames.name(c, solfege: solfege)).font(.headline.monospaced())
-                        Spacer()
-                        if now == c { Image(systemName: "waveform").foregroundStyle(.tint) }
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        if !isCurrent { player.play([track]) }
-                        player.seek(to: c.start)
-                    }
+            } else {
+                Button { player.play([track]) } label: {
+                    Label("Reproducir para seguir los acordes", systemImage: "play.fill")
+                        .frame(maxWidth: .infinity)
                 }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .padding()
+                grid(at: -1, solfege: solfege)
             }
         }
         .navigationTitle("Acordes")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { cells = Self.makeCells(analysis, duration: track.duration ?? player.duration) }
+        .onChange(of: player.currentTime, initial: true) { _, t in anchor = (t, Date()) }
+    }
+
+    private func now(_ date: Date) -> TimeInterval {
+        guard player.isPlaying else { return player.currentTime }
+        return anchor.time + min(max(date.timeIntervalSince(anchor.date), 0), 0.5)
+    }
+
+    /// Current chord in big and the next one.
+    private func header(at t: Double, solfege: Bool) -> some View {
+        let current = analysis.chord(at: t)
+        let next = analysis.chords.first { $0.root >= 0 && $0.start >= (current?.end ?? t) - 0.01 }
+        return HStack(alignment: .lastTextBaseline) {
+            Text(current.flatMap { $0.root >= 0 ? ChordNames.name($0, solfege: solfege) : nil } ?? "–")
+                .font(.system(size: 56, weight: .bold, design: .rounded))
+                .contentTransition(.numericText())
+                .animation(.snappy(duration: 0.2), value: current)
+            Spacer()
+            if let next {
+                VStack(alignment: .trailing, spacing: 0) {
+                    Text("Sigue").font(.caption).foregroundStyle(.secondary)
+                    Text(ChordNames.name(next, solfege: solfege)).font(.title.bold()).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .background(.bar)
+    }
+
+    private func grid(at t: Double, solfege: Bool) -> some View {
+        let currentId = t >= 0 ? cells.last { $0.start <= t }?.id : nil
+        let rows = stride(from: 0, to: cells.count, by: Self.perRow).map { Array(cells[$0..<min($0 + Self.perRow, cells.count)]) }
+        return ScrollViewReader { proxy in
+            ScrollView {
+                LazyVStack(spacing: 6) {
+                    ForEach(Array(rows.enumerated()), id: \.offset) { r, row in
+                        HStack(spacing: 6) {
+                            ForEach(row) { cell in
+                                cellView(cell, solfege: solfege, isNow: cell.id == currentId,
+                                         isPast: currentId.map { cell.id < $0 } ?? false)
+                            }
+                            // Keep the last row aligned.
+                            ForEach(0..<(Self.perRow - row.count), id: \.self) { _ in
+                                Color.clear.frame(maxWidth: .infinity, minHeight: 54)
+                            }
+                        }
+                        .id(r)
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 12)
+            }
+            .onChange(of: currentId.map { $0 / Self.perRow }) { _, row in
+                guard let row else { return }
+                withAnimation(.easeInOut(duration: 0.35)) {
+                    proxy.scrollTo(row, anchor: UnitPoint(x: 0.5, y: 0.3))
+                }
+            }
+        }
+    }
+
+    private func cellView(_ cell: Cell, solfege: Bool, isNow: Bool, isPast: Bool) -> some View {
+        let first = cell.id % Self.perRow == 0
+        return ZStack(alignment: .topLeading) {
+            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                .fill(isNow ? AnyShapeStyle(Color.lotta) : AnyShapeStyle(Color(.secondarySystemFill)))
+            if let c = cell.chord, c.root >= 0, cell.label {
+                Text(ChordNames.name(c, solfege: solfege))
+                    .font(.system(size: 20, weight: .bold, design: .rounded))
+                    .foregroundStyle(isNow ? .white : .primary)
+                    .minimumScaleFactor(0.6)
+                    .lineLimit(1)
+                    .padding(8)
+            } else {
+                // Same chord continues.
+                Circle().fill(isNow ? Color.white : Color.secondary.opacity(0.5))
+                    .frame(width: 5, height: 5)
+                    .padding(12)
+            }
+            if first {
+                Text(formatTime(cell.start))
+                    .font(.system(size: 9, weight: .medium).monospacedDigit())
+                    .foregroundStyle(isNow ? .white.opacity(0.8) : .secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottomTrailing)
+                    .padding(5)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 54)
+        .opacity(isPast && !isNow ? 0.45 : 1)
+        .contentShape(Rectangle())
+        .onTapGesture {
+            if !isCurrent { player.play([track]) }
+            player.seek(to: cell.start)
+        }
+    }
+
+    /// One cell per beat (or per second when the pulse isn't steady), from
+    /// the first chord to the end of the song.
+    static func makeCells(_ a: SongAnalysis, duration: Double) -> [Cell] {
+        let end = max(duration, a.chords.last?.end ?? 0)
+        var starts: [Double] = []
+        if let beats = a.beats, beats.count >= 16 {
+            var t = beats[0] - 1
+            var lead: [Double] = []
+            while t > 0 { lead.append(t); t -= 1 }
+            starts = lead.reversed() + beats
+            if var last = beats.last {
+                let step = beats.count > 1 ? (beats[beats.count - 1] - beats[0]) / Double(beats.count - 1) : 0.5
+                while last + step < end { last += step; starts.append(last) }
+            }
+        } else {
+            starts = Array(stride(from: 0, to: end, by: 1.0))
+        }
+        // Skip the silent intro: start at the first real chord's bar.
+        if let firstChord = a.chords.first(where: { $0.root >= 0 })?.start,
+           let i = starts.lastIndex(where: { $0 <= firstChord + 0.05 }) {
+            let barStart = i - i % perRow
+            starts = Array(starts[barStart...])
+        }
+        var cells: [Cell] = []
+        var previous: SongAnalysis.Chord?
+        for (i, s) in starts.enumerated() {
+            let e = i + 1 < starts.count ? starts[i + 1] : end
+            // The chord heard most in this cell.
+            let c = a.chords.max { overlap($0, s, e) < overlap($1, s, e) }
+            let changed = c.map { p in previous.map { $0.root != p.root || $0.minor != p.minor } ?? true } ?? false
+            cells.append(Cell(id: i, start: s, end: e, chord: c, label: changed || i % perRow == 0))
+            previous = c
+        }
+        return cells
+    }
+
+    private static func overlap(_ c: SongAnalysis.Chord, _ s: Double, _ e: Double) -> Double {
+        max(0, min(c.end, e) - max(c.start, s))
     }
 }
