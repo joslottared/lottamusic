@@ -465,8 +465,91 @@ struct JellyfinClient: Sendable {
         return out
     }
 
+    struct AudioFileInfo: Sendable {
+        var container: String?
+        var codec: String?
+        var bitrate: Int?
+        var sampleRate: Int?
+        var bitDepth: Int?
+        var channels: Int?
+        var size: Int64?
+    }
+
+    /// The song's file on the server: format, quality, size.
+    func fileInfo(itemId: String) async throws -> AudioFileInfo? {
+        struct Response: Decodable {
+            struct Item: Decodable {
+                struct Source: Decodable {
+                    struct Stream: Decodable {
+                        let `Type`: String?
+                        let Codec: String?
+                        let BitRate: Int?
+                        let SampleRate: Int?
+                        let BitDepth: Int?
+                        let Channels: Int?
+                    }
+                    let Container: String?
+                    let Size: Int64?
+                    let Bitrate: Int?
+                    let MediaStreams: [Stream]?
+                }
+                let MediaSources: [Source]?
+            }
+            let Items: [Item]
+        }
+        let r: Response = try await get("Items", ["userId": creds.userId, "Ids": itemId, "Fields": "MediaSources"])
+        guard let src = r.Items.first?.MediaSources?.first else { return nil }
+        let audio = src.MediaStreams?.first { $0.Type == "Audio" }
+        return AudioFileInfo(container: src.Container, codec: audio?.Codec, bitrate: audio?.BitRate ?? src.Bitrate,
+                             sampleRate: audio?.SampleRate, bitDepth: audio?.BitDepth, channels: audio?.Channels,
+                             size: src.Size)
+    }
+
+    /// Albums added to the server most recently.
+    func recentlyAdded(limit: Int = 24) async throws -> [BaseItem] {
+        try await items([
+            "IncludeItemTypes": "MusicAlbum", "Recursive": "true",
+            "SortBy": "DateCreated,SortName", "SortOrder": "Descending",
+            "Limit": "\(limit)", "Fields": "ChildCount,Genres",
+        ])
+    }
+
+    /// An artist's songs you've played most (play counts from every app).
+    func topTracks(artistId: String, limit: Int = 10) async throws -> [(item: BaseItem, plays: Int)] {
+        try await playCounts([
+            "ArtistIds": artistId, "Filters": "IsPlayed",
+            "SortBy": "PlayCount,DatePlayed", "SortOrder": "Descending", "Limit": "\(limit)",
+        ])
+    }
+
+    /// The artist's biography (Jellyfin gets it from its metadata providers).
+    func overview(itemId: String) async throws -> String? {
+        struct Item: Decodable { let Overview: String? }
+        do {
+            let i: Item = try await get("Items/\(itemId)", ["userId": creds.userId, "Fields": "Overview"])
+            return i.Overview
+        } catch JellyfinError.badStatus(404) {
+            // Older servers.
+            let i: Item = try await get("Users/\(creds.userId)/Items/\(itemId)", ["Fields": "Overview"])
+            return i.Overview
+        }
+    }
+
+    /// Items like this one in your library (for an artist: similar artists).
+    func similar(itemId: String, limit: Int = 12) async throws -> [BaseItem] {
+        let r: ItemsResponse = try await get("Items/\(itemId)/Similar", ["userId": creds.userId, "Limit": "\(limit)"])
+        return r.items
+    }
+
     /// Your most played tracks according to the server (every app counts).
     func mostPlayed(limit: Int) async throws -> [(item: BaseItem, plays: Int)] {
+        try await playCounts([
+            "Filters": "IsPlayed", "SortBy": "PlayCount,DatePlayed", "SortOrder": "Descending", "Limit": "\(limit)",
+        ])
+    }
+
+    /// Tracks with your play count (UserData.PlayCount).
+    private func playCounts(_ query: [String: String]) async throws -> [(item: BaseItem, plays: Int)] {
         struct Entry: Decodable {
             let item: BaseItem
             let plays: Int
@@ -479,11 +562,12 @@ struct JellyfinClient: Sendable {
             }
         }
         struct Response: Decodable { let Items: [Entry] }
-        let r: Response = try await get("Items", [
-            "userId": creds.userId, "IncludeItemTypes": "Audio", "Recursive": "true",
-            "Filters": "IsPlayed", "SortBy": "PlayCount,DatePlayed", "SortOrder": "Descending",
-            "Limit": "\(limit)", "Fields": "UserData",
-        ])
+        var q = query
+        q["userId"] = creds.userId
+        q["IncludeItemTypes"] = "Audio"
+        q["Recursive"] = "true"
+        q["Fields"] = "UserData"
+        let r: Response = try await get("Items", q)
         return r.Items.map { ($0.item, $0.plays) }
     }
 }

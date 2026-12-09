@@ -17,6 +17,7 @@ final class AppModel: ObservableObject {
     let network = NetworkMonitor()
     let autoDownloads = AutoDownloader()
     let favorites = FavoritesStore()
+    let home = HomeStore()
     private var bag = Set<AnyCancellable>()
 
     private init() {
@@ -147,6 +148,7 @@ final class AppModel: ObservableObject {
         player.stop()
         library.reset()
         favorites.reset()
+        home.reset()
         ServerProbe.forget()
         if !keepDownloads {
             downloads.deleteAll()
@@ -196,6 +198,7 @@ struct LottaApp: App {
                 .environmentObject(model.network)
                 .environmentObject(model.autoDownloads)
                 .environmentObject(model.favorites)
+                .environmentObject(model.home)
                 .environmentObject(PlayHistory.shared)
                 .tint(.lotta)
         }

@@ -22,7 +22,9 @@ final class Player: ObservableObject {
     @Published private(set) var isPlaying = false
     @Published private(set) var currentTime: TimeInterval = 0
     @Published private(set) var duration: TimeInterval = 0
-    @Published var repeatMode: RepeatMode = .off
+    @Published var repeatMode: RepeatMode = .off {
+        didSet { disarmGapless() }
+    }
     @Published var errorMessage: String?
     @Published private(set) var isShuffled = false
     /// Queue order before shuffling, to restore it when shuffle is turned off.
@@ -69,6 +71,9 @@ final class Player: ObservableObject {
     /// The next track, already loading on `spare` (paused), so it starts
     /// right away instead of buffering after the current one ends.
     private var preloaded: (id: String, item: AVPlayerItem)?
+    /// The preloaded next track is scheduled to start on `spare` at the exact
+    /// moment the current one ends (no gap between songs).
+    private var gaplessArmed = false
     /// The server's HLS failed once: stream transcodes as progressive MP3.
     private var hlsFailed = false
     /// Track that already got its automatic retry after a stream error.
@@ -170,7 +175,8 @@ final class Player: ObservableObject {
             MainActor.assumeIsolated {
                 guard let self, self.player === p, p.currentItem != nil else { return }
                 self.currentTime = time.seconds.isFinite ? time.seconds : 0
-                if abs(self.currentTime - self.lastSavedTime) >= 5 { self.saveState() }
+                // The whole queue goes to disk: not too often (pause/background also save).
+                if abs(self.currentTime - self.lastSavedTime) >= 15 { self.saveState() }
                 if let d = p.currentItem?.duration.seconds, d.isFinite, d > 0, abs(d - self.duration) > 0.5 {
                     self.duration = d
                     self.updateNowPlaying()
@@ -187,6 +193,7 @@ final class Player: ObservableObject {
                 guard let self, self.player === p else { return }
                 // Paused from outside (call, headphones out…) mid-mix: settle on one track.
                 if !playing, self.mix != nil, !self.isNearEnd(p) { self.abortMix() }
+                if !playing, !self.isNearEnd(p) { self.disarmGapless() }
                 guard self.isPlaying != playing else { return }
                 self.isPlaying = playing
                 self.updateNowPlaying()
@@ -262,6 +269,7 @@ final class Player: ObservableObject {
 
     func addToQueue(_ item: BaseItem) {
         guard current != nil else { return play([item]) }
+        if index == queue.count - 1 { disarmGapless() } // Repeat-all was about to wrap around.
         queue.append(item)
         saveState()
     }
@@ -320,6 +328,7 @@ final class Player: ObservableObject {
 
     func pause() {
         abortMix()
+        disarmGapless()
         player.pause()
         isPlaying = false
         updateNowPlaying()
@@ -348,6 +357,7 @@ final class Player: ObservableObject {
     func seek(to seconds: TimeInterval) {
         let t = max(0, seconds)
         abortMix()
+        disarmGapless()
         currentTime = t
         if player.currentItem == nil, let id = current?.id {
             // Restored but not loaded yet: remember where to start.
@@ -412,6 +422,7 @@ final class Player: ObservableObject {
            spare.currentItem === pre.item {
             // Already buffered on the spare player: make it the main one.
             preloaded = nil
+            gaplessArmed = false
             playerItem = pre.item
             let old = player
             player = spare
@@ -523,7 +534,7 @@ final class Player: ObservableObject {
     private func preloadTick() {
         guard mix == nil, isPlaying, duration > 0, let ni = nextIndexForMix() else { return }
         let next = queue[ni]
-        guard preloaded?.id != next.id else { return }
+        guard preloaded?.id != next.id else { return armGapless() }
         let local = downloads?.localURL(for: next.id) != nil
         guard duration - currentTime < (local ? 10 : 40), duration - currentTime > 0.5,
               let item = makePlayerItem(for: next) else { return }
@@ -534,7 +545,42 @@ final class Player: ObservableObject {
         preloaded = (next.id, item)
     }
 
+    /// In the last 2 s of a song: schedule the preloaded next one to start
+    /// exactly when this one ends, on the same clock, so there's no gap
+    /// (live albums, DJ mixes, songs that flow into each other).
+    private func armGapless() {
+        if gaplessArmed {
+            // The current song stalled (buffering): the end time moved.
+            if player.timeControlStatus == .waitingToPlayAtSpecifiedRate { disarmGapless() }
+            return
+        }
+        guard let pre = preloaded, spare.currentItem === pre.item, pre.item.status == .readyToPlay,
+              pre.item.isPlaybackLikelyToKeepUp,
+              // Automix will mix these two instead.
+              !(AppSettings.automixEnabled && mixPlan?.plan != nil),
+              player.rate > 0, player.timeControlStatus == .playing,
+              let item = player.currentItem, let timebase = item.timebase else { return }
+        let end = item.duration.seconds
+        let now = player.currentTime().seconds
+        guard end.isFinite, end > 0, end - now < 2, end - now > 0.25 else { return }
+        spare.automaticallyWaitsToMinimizeStalling = false
+        let host = CMSyncConvertTime(CMTime(seconds: end, preferredTimescale: 44100),
+                                     from: timebase, to: CMClockGetHostTimeClock())
+        spare.setRate(1, time: .zero, atHostTime: host)
+        gaplessArmed = true
+    }
+
+    /// Paused, seeked or the queue changed: the next song must not start on its own.
+    private func disarmGapless() {
+        guard gaplessArmed else { return }
+        gaplessArmed = false
+        spare.pause()
+        spare.seek(to: .zero)
+        spare.automaticallyWaitsToMinimizeStalling = true
+    }
+
     private func dropPreload() {
+        gaplessArmed = false
         guard preloaded != nil else { return }
         preloaded = nil
         if mix == nil { spare.replaceCurrentItem(with: nil) }
@@ -636,7 +682,7 @@ final class Player: ObservableObject {
             }
             return
         }
-        guard mix == nil, isPlaying, let plan = mixPlan?.plan else { return }
+        guard mix == nil, !gaplessArmed, isPlaying, let plan = mixPlan?.plan else { return }
         let local = downloads?.localURL(for: b.id) != nil
         let lead = local ? 4.0 : 12.0
         if currentTime >= plan.startA - lead, currentTime < plan.startA - 0.3 {
@@ -853,6 +899,7 @@ final class Player: ObservableObject {
 
     /// The queue changed: drop a mix that hasn't handed over yet.
     private func cancelPendingMix() {
+        disarmGapless()
         if let m = mix, !m.swapped { abortMix() }
     }
 

@@ -43,8 +43,6 @@ struct LibraryView: View {
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
 
-                WrappedBanner()
-
                 if let sync = library.sync {
                     SyncProgressRow(sync: sync)
                         .padding(12)
@@ -350,10 +348,15 @@ struct ArtistView: View {
     private var player: Player { AppModel.shared.player }
     @State private var albums: [BaseItem] = []
     @State private var tracks: [BaseItem] = []
+    @State private var info: ArtistInfo?
+    @State private var bioExpanded = false
+    @State private var showAllTop = false
+    @AppStorage(TextTranslation.settingKey) private var translateBio = true
+    @State private var bioTranslation = TextTranslation()
 
     var body: some View {
         ScrollView {
-            VStack(spacing: 20) {
+            VStack(alignment: .leading, spacing: 24) {
                 VStack(spacing: 12) {
                     ArtworkView(itemId: artist.id, size: ArtworkSize.large)
                         .frame(width: 170, height: 170)
@@ -373,8 +376,21 @@ struct ArtistView: View {
                     .controlSize(.large)
                     .disabled(tracks.isEmpty)
                 }
+                .frame(maxWidth: .infinity)
                 .padding(.horizontal)
-                AlbumGrid(albums: albums)
+
+                if let bio = info?.overview, !bio.isEmpty { about(bio, source: info?.bioSource) }
+
+                if let top = info?.top, !top.isEmpty { popular(top) }
+
+                if !albums.isEmpty {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Álbumes").font(.title3.bold()).padding(.horizontal)
+                        AlbumGrid(albums: albums)
+                    }
+                }
+
+                if let similar = info?.similar, !similar.isEmpty { similarRow(similar) }
             }
             .padding(.vertical)
         }
@@ -389,9 +405,89 @@ struct ArtistView: View {
             }
         }
         .task {
+            info = ArtistInfoStore.cached(artist.id)
+            async let loaded = ArtistInfoStore.load(artist)
             albums = await library.albums(for: artist)
+            info = await loaded ?? info
             tracks = await artistTracks()
         }
+    }
+
+    private func popular(_ top: [BaseItem]) -> some View {
+        let shown = Array(top.prefix(showAllTop ? 10 : 5))
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("Las que más escuchas").font(.title3.bold())
+            ForEach(Array(shown.enumerated()), id: \.element.id) { i, track in
+                TrackRow(track: track, showArtwork: true)
+                    .padding(.vertical, 4)
+                    .onTapGesture { player.play(top, startAt: i) }
+                    .trackContextMenu(track)
+                if i < shown.count - 1 { Divider().padding(.leading, 56) }
+            }
+            if top.count > 5 {
+                Button(showAllTop ? "Ver menos" : "Ver más") {
+                    withAnimation { showAllTop.toggle() }
+                }
+                .font(.subheadline.weight(.medium))
+                .padding(.top, 4)
+            }
+        }
+        .padding(.horizontal)
+    }
+
+    private func similarRow(_ artists: [BaseItem]) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Artistas parecidos").font(.title3.bold()).padding(.horizontal)
+            ScrollView(.horizontal, showsIndicators: false) {
+                LazyHStack(alignment: .top, spacing: 16) {
+                    ForEach(artists) { a in
+                        NavigationLink(value: a) {
+                            VStack(spacing: 6) {
+                                ArtworkView(itemId: a.id)
+                                    .frame(width: 100, height: 100)
+                                    .clipShape(Circle())
+                                Text(a.title).font(.caption).lineLimit(2).multilineTextAlignment(.center)
+                            }
+                            .frame(width: 104)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal)
+            }
+        }
+    }
+
+    private func about(_ bio: String, source: String?) -> some View {
+        let translated = translateBio && bioTranslation.key == TextTranslation.key(for: [bio])
+            ? bioTranslation.texts.first ?? nil : nil
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                Text("Biografía").font(.title3.bold())
+                Spacer()
+                if LyricsTranslation.isAvailable, bioTranslation.note != nil || bioTranslation.busy || !translateBio {
+                    TranslateToggle(on: $translateBio, busy: bioTranslation.busy)
+                }
+            }
+            Text(translated ?? bio)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+                .lineLimit(bioExpanded ? nil : 4)
+                .textSelection(.enabled)
+            HStack {
+                Button(bioExpanded ? "Menos" : "Más") { withAnimation { bioExpanded.toggle() } }
+                    .font(.subheadline.weight(.medium))
+                Spacer()
+                let parts = [source.map { "Fuente: \($0)" }, translated != nil ? bioTranslation.note : nil].compactMap { $0 }
+                if !parts.isEmpty {
+                    Text(parts.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary)
+                }
+            }
+        }
+        .padding(14)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.horizontal)
+        .translatingTexts([bio], enabled: translateBio, into: $bioTranslation)
     }
 
     /// All of the artist's tracks, album by album (oldest first): cached
@@ -588,6 +684,9 @@ struct SettingsView: View {
     @AppStorage(AppSettings.automixKey) private var automix = true
     @AppStorage(AppSettings.normalizeKey) private var normalize = true
     @AppStorage(MusicBrainz.settingKey) private var musicInfo = true
+    @AppStorage(Genius.tokenKey) private var geniusToken = ""
+    @AppStorage(MusicAnalysisSettings.enabledKey) private var analysisOn = false
+    @AppStorage(MusicAnalysisSettings.notationKey) private var notation = "letters"
     @AppStorage(AutoDownloadSettings.favoritesKey) private var autoFavorites = true
     @AppStorage(EstimatedWords.settingKey) private var estimateWords = true
     @AppStorage(LyricsTranslation.targetKey) private var translateTarget = "es"
@@ -702,6 +801,38 @@ struct SettingsView: View {
                     Text("Información")
                 } footer: {
                     Text("Toca la portada en el reproductor para ver quién compuso, produjo y tocó en la canción, cuándo salió y el sello. En un álbum, toca su portada para cambiarla por la de otra edición o una de tus fotos: se sube también a Jellyfin (si tu usuario puede editar) y “Original” la regresa. Los datos vienen de musicbrainz.org y coverartarchive.org (bases abiertas y gratuitas): se envían el título, artista y álbum, o los identificadores de MusicBrainz de tus archivos si los tienen. Se guardan en el teléfono para verlos sin conexión.")
+                }
+
+                Section {
+                    Toggle("Tonalidad y acordes", isOn: $analysisOn)
+                    if analysisOn {
+                        Picker("Notación", selection: $notation) {
+                            Text("C, Am").tag("letters")
+                            Text("Do, Lam").tag("solfege")
+                        }
+                        Button("Borrar análisis guardados") { Task { await MusicAnalyzer.shared.clearAll() } }
+                    }
+                } header: {
+                    Text("Análisis musical")
+                } footer: {
+                    Text("Muestra el tempo, la tonalidad y los acordes de tus canciones descargadas en “Info de la canción” (mantén presionada una canción) y sobre la letra (🎸). Lotta los calcula escuchando el audio en tu iPhone, sin internet: tarda unos segundos la primera vez que abres cada canción y luego queda guardado, así que casi no gasta batería. Son aproximados.")
+                }
+
+                Section {
+                    TextField("Token de acceso", text: $geniusToken)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .font(.footnote.monospaced())
+                        .onChange(of: geniusToken) { Task { await GeniusStore.shared.clearAll() } }
+                    if geniusToken.isEmpty {
+                        Link(destination: URL(string: "https://genius.com/api-clients")!) {
+                            Label("Crear token en genius.com", systemImage: "arrow.up.right")
+                        }
+                    }
+                } header: {
+                    Text("Genius")
+                } footer: {
+                    Text("Muestra en la letra las explicaciones de Genius (toca 💬 en la letra y luego un verso resaltado) y, en los créditos, la historia de la canción y sus samples. Para el token: entra a genius.com/api-clients con tu cuenta de Genius, toca “New API Client”, ponle de nombre Lotta y como “App Website URL” https://github.com/joslottared/lottamusic (con https://), guarda y toca “Generate Access Token”. Copia ese token y pégalo aquí. Se envían a Genius el título y el artista de la canción.")
                 }
 
                 Section {

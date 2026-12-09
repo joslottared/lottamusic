@@ -406,6 +406,25 @@ enum MBAPI {
         return best?.id
     }
 
+    /// MusicBrainz id of an artist by name (exact name match only).
+    static func artistId(name: String) async throws -> String? {
+        struct R: Decodable { struct A: Decodable { let id: String; let name: String?; let score: Int? }; let artists: [A]? }
+        guard let r: R = try await get("artist", ["query": "artist:\(quoted(name))", "limit": "5"]) else { return nil }
+        let want = fold(name)
+        return r.artists?.first { fold($0.name ?? "") == want && ($0.score ?? 0) >= 90 }?.id
+    }
+
+    /// The artist's Wikidata item ("Q…"), from its MusicBrainz links.
+    static func wikidataId(artistId: String) async throws -> String? {
+        struct R: Decodable {
+            struct Rel: Decodable { struct U: Decodable { let resource: String? }; let type: String?; let url: U? }
+            let relations: [Rel]?
+        }
+        guard let r: R = try await get("artist/\(artistId)", ["inc": "url-rels"]) else { return nil }
+        let url = r.relations?.first { $0.type == "wikidata" }?.url?.resource
+        return url?.split(separator: "/").last.map(String.init)
+    }
+
     static func findRelease(_ album: BaseItem) async throws -> String? {
         struct R: Decodable { let releases: [MBRelease]? }
         var query = "release:\(quoted(album.title))"

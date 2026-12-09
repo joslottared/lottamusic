@@ -19,9 +19,12 @@ struct NowPlayingView: View {
     @State private var share: ShareRequest?
     @State private var dragOffset: CGFloat = 0
     @State private var swipeOffset: CGFloat = 0
+    /// Upward drag (rubber band), to open the queue.
+    @State private var liftOffset: CGFloat = 0
     @State private var dragAxis: Axis?
     @State private var skipCount = 0
     @State private var addToPlaylist: BaseItem?
+    @State private var trackInfo: BaseItem?
     @AppStorage(MusicBrainz.settingKey) private var musicInfo = true
     @ObservedObject private var custom = CustomArtwork.shared
     @Environment(\.dismiss) private var dismiss
@@ -38,7 +41,9 @@ struct NowPlayingView: View {
                     dragAxis = abs(t.width) > abs(t.height) ? .horizontal : .vertical
                 }
                 switch dragAxis {
-                case .vertical: dragOffset = max(0, t.height)
+                case .vertical:
+                    dragOffset = max(0, t.height)
+                    liftOffset = min(0, t.height)
                 case .horizontal: swipeOffset = panel == .artwork ? t.width : 0
                 case nil: break
                 }
@@ -46,7 +51,15 @@ struct NowPlayingView: View {
             .onEnded { g in
                 let axis = dragAxis
                 dragAxis = nil
-                if axis == .vertical {
+                if axis == .vertical, liftOffset < 0 || g.translation.height < 0 {
+                    // Swipe up: the queue.
+                    let up = g.translation.height < -70 || g.predictedEndTranslation.height < -220
+                    withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) {
+                        liftOffset = 0
+                        if up { panel = .queue }
+                    }
+                    if up { skipCount += 1 }
+                } else if axis == .vertical {
                     if dragOffset > 100 || (dragOffset > 0 && g.predictedEndTranslation.height > 260) {
                         dismiss()
                     } else {
@@ -104,7 +117,7 @@ struct NowPlayingView: View {
                             .shadow(color: .black.opacity(0.4), radius: 28, y: 14)
                             .scaleEffect(player.isPlaying ? 1 : 0.86)
                             .animation(.spring(response: 0.45, dampingFraction: 0.72), value: player.isPlaying)
-                            .offset(x: swipeOffset)
+                            .offset(x: swipeOffset, y: liftOffset * 0.25)
                             .opacity(1 - min(0.5, abs(swipeOffset) / 400))
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .contentShape(Rectangle())
@@ -115,7 +128,7 @@ struct NowPlayingView: View {
                             }
                             .gesture(playerDrag)
                     case .lyrics:
-                        LyricsView(lyrics: lyrics, loaded: lyricsLoaded) { selection in
+                        LyricsView(lyrics: lyrics, loaded: lyricsLoaded, item: item) { selection in
                             if let item { share = ShareRequest(item: item, selection: selection) }
                         }
                     case .queue:
@@ -149,6 +162,9 @@ struct NowPlayingView: View {
         .environment(\.colorScheme, .dark)
         .sheet(item: $share) { req in
             LyricsShareView(item: req.item, selection: req.selection)
+        }
+        .sheet(item: $trackInfo) { item in
+            TrackInfoSheet(track: item).environment(\.colorScheme, .light)
         }
         .sheet(item: $addToPlaylist) { item in
             AddToPlaylistView(tracks: [item])
@@ -208,6 +224,9 @@ struct NowPlayingView: View {
                     } label: {
                         Label("Créditos", systemImage: "info.circle")
                     }
+                }
+                Button { trackInfo = item } label: {
+                    Label("Info de la canción", systemImage: "waveform")
                 }
                 Button { addToPlaylist = item } label: {
                     Label("Añadir a playlist…", systemImage: "music.note.list")

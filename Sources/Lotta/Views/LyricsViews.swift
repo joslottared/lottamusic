@@ -22,7 +22,26 @@ struct LyricsSelection {
 struct LyricsView: View {
     let lyrics: Lyrics?
     let loaded: Bool
+    /// The song, to look up its Genius annotations.
+    var item: BaseItem? = nil
     var onShare: (LyricsSelection) -> Void
+    @AppStorage(Genius.tokenKey) private var geniusToken = ""
+    @AppStorage("lotta.genius.marks") private var showAnnotations = false
+    /// Line id → Genius annotation.
+    @State private var annotated: [Int: GeniusInfo.Referent] = [:]
+    @State private var geniusURL: String?
+    @State private var openAnnotation: GeniusInfo.Referent?
+    @AppStorage(MusicAnalysisSettings.enabledKey) private var analysisOn = false
+    @AppStorage(MusicAnalysisSettings.notationKey) private var notation = "letters"
+    @AppStorage("lotta.lyrics.chords") private var showChords = false
+    @State private var songAnalysis: SongAnalysis?
+    @State private var analyzingChords = false
+    /// Line id → chords played during it ("Am  F  C").
+    @State private var chordLine: [Int: String] = [:]
+
+    private var canShowChords: Bool {
+        analysisOn && lyrics?.isSynced == true && item.flatMap { AppModel.shared.downloads.localURL(for: $0.id) } != nil
+    }
 
     @EnvironmentObject private var player: Player
     @State private var selecting = false
@@ -101,8 +120,63 @@ struct LyricsView: View {
                 if let current { proxy.scrollTo(current, anchor: UnitPoint(x: 0.5, y: 0.3)) }
             }
             .translatingLyrics(lyrics, enabled: translate, into: $translation)
+            .task(id: "\(item?.id ?? "")|\(lyrics.lines.count)|\(geniusToken.isEmpty)") {
+                annotated = [:]
+                guard let item, !geniusToken.isEmpty,
+                      case .found(let info) = await GeniusStore.shared.info(for: item) else { return }
+                geniusURL = info.url
+                let map = info.referents(for: lyrics)
+                withAnimation { annotated = map }
+            }
+            .task(id: "\(item?.id ?? "")|\(analysisOn)|\(showChords)|\(notation)") {
+                chordLine = [:]
+                songAnalysis = nil
+                guard canShowChords, let item else { return }
+                songAnalysis = await MusicAnalyzer.shared.cached(item.id)
+                if songAnalysis == nil, showChords, let url = AppModel.shared.downloads.localURL(for: item.id) {
+                    analyzingChords = true
+                    songAnalysis = await MusicAnalyzer.shared.analysis(id: item.id, url: url)
+                    analyzingChords = false
+                }
+                if let a = songAnalysis { chordLine = Self.chordsByLine(lyrics, a, duration: player.duration) }
+            }
+            .sheet(item: $openAnnotation) { ref in
+                AnnotationSheet(referent: ref, songURL: geniusURL)
+            }
             .overlay(alignment: .topTrailing) {
               HStack(spacing: 8) {
+                // Chords over the lyrics (estimated from the audio).
+                if canShowChords && !selecting {
+                    Button {
+                        withAnimation { showChords.toggle() }
+                    } label: {
+                        Group {
+                            if showChords && analyzingChords {
+                                ProgressView().tint(.white).controlSize(.small)
+                            } else {
+                                Image(systemName: "guitars")
+                            }
+                        }
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 34, height: 34)
+                        .background(.white.opacity(showChords ? 0.35 : 0.15), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showChords ? "Ocultar acordes" : "Ver acordes")
+                }
+                // Genius: highlight lines that have an explanation.
+                if !annotated.isEmpty && !selecting {
+                    Button {
+                        withAnimation { showAnnotations.toggle() }
+                    } label: {
+                        Image(systemName: "text.bubble")
+                            .font(.subheadline.weight(.semibold))
+                            .frame(width: 34, height: 34)
+                            .background(.white.opacity(showAnnotations ? 0.35 : 0.15), in: Circle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(showAnnotations ? "Ocultar anotaciones de Genius" : "Ver anotaciones de Genius")
+                }
                 if LyricsTranslation.isAvailable && !selecting {
                     Button {
                         withAnimation { translate.toggle() }
@@ -154,10 +228,16 @@ struct LyricsView: View {
     private func lineView(_ line: Lyrics.Line, isCurrent: Bool, synced: Bool, nextStart: TimeInterval?,
                           translation: String?) -> some View {
         let isSelected = selected?.contains(line.id) ?? false
+        let annotation = showAnnotations && !selecting ? annotated[line.id] : nil
         let opacity: Double = selecting
             ? (isSelected ? 1 : (canReach(line) ? 0.4 : 0.2))
             : (synced ? (isCurrent ? 1 : 0.35) : 0.9)
         return VStack(alignment: .leading, spacing: 4) {
+            if showChords, !selecting, let chords = chordLine[line.id] {
+                Text(chords)
+                    .font(.system(size: 17, weight: .bold, design: .monospaced))
+                    .foregroundStyle(Color.yellow.opacity(0.95))
+            }
             Group {
                 if isCurrent, !selecting,
                    let words = line.words ?? (estimateWords ? EstimatedWords.make(for: line, nextStart: nextStart) : nil) {
@@ -180,15 +260,23 @@ struct LyricsView: View {
             .background {
                 if selecting && isSelected {
                     RoundedRectangle(cornerRadius: 12, style: .continuous).fill(.white.opacity(0.18))
+                } else if annotation != nil {
+                    // Like Genius: annotated lines are highlighted.
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(.white.opacity(0.16))
+                        .padding(.horizontal, -8)
+                        .padding(.vertical, -4)
                 }
             }
-            .opacity(opacity)
+            .opacity(annotation != nil ? max(opacity, 0.75) : opacity)
             .scaleEffect(isCurrent ? 1.0 : 0.97, anchor: .leading)
             .animation(.easeOut(duration: 0.3), value: isCurrent)
             .contentShape(Rectangle())
             .onTapGesture {
                 if selecting {
                     toggle(line)
+                } else if let annotation {
+                    openAnnotation = annotation
                 } else if let start = line.start {
                     player.seek(to: start)
                 }
@@ -200,6 +288,24 @@ struct LyricsView: View {
                     selected = line.id...line.id
                 }
             }
+    }
+
+    /// The chords played while each line is sung.
+    static func chordsByLine(_ lyrics: Lyrics, _ a: SongAnalysis, duration: TimeInterval) -> [Int: String] {
+        let solfege = ChordNames.useSolfege
+        let timed = lyrics.lines.filter { $0.start != nil }
+        var out: [Int: String] = [:]
+        for (i, line) in timed.enumerated() {
+            let s = line.start!
+            let e = i + 1 < timed.count ? timed[i + 1].start! : (duration > 0 ? duration : s + 8)
+            var names: [String] = []
+            for c in a.chords where c.root >= 0 && c.end > s + 0.1 && c.start < e - 0.1 {
+                let n = ChordNames.name(c, solfege: solfege)
+                if names.last != n { names.append(n) }
+            }
+            if !names.isEmpty { out[line.id] = names.joined(separator: "   ") }
+        }
+        return out
     }
 
     /// Whether tapping this line can grow the block to include it.
@@ -351,7 +457,8 @@ struct KaraokeLine: View {
     private static let dim = 0.35
 
     var body: some View {
-        TimelineView(.animation(paused: !player.isPlaying)) { ctx in
+        // 30 fps looks as smooth for a word fill and costs half the battery.
+        TimelineView(.animation(minimumInterval: 1.0 / 30, paused: !player.isPlaying)) { ctx in
             let t = player.isPlaying
                 ? anchor.time + min(max(ctx.date.timeIntervalSince(anchor.date), 0), 0.5)
                 : player.currentTime

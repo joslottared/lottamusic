@@ -6,11 +6,15 @@ import SwiftUI
 struct MusicInfoView: View {
     let item: BaseItem
     @AppStorage(MusicBrainz.settingKey) private var enabled = true
+    @AppStorage(Genius.tokenKey) private var geniusToken = ""
     @State private var result: MusicInfoStore.Result?
+
+    private var geniusOn: Bool { !geniusToken.trimmingCharacters(in: .whitespaces).isEmpty }
 
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
+                if item.isTrack && geniusOn { GeniusSection(item: item) }
                 if !enabled {
                     message("Créditos desactivados", "info.circle", "Actívalos en Ajustes › Información.")
                 } else {
@@ -387,5 +391,191 @@ struct PictureViewer: View {
         }
         .environment(\.colorScheme, .dark)
         .task { image = await RemoteImage.load(picture.url) }
+    }
+}
+
+// MARK: - Genius
+
+/// One Genius annotation: the lines and what they mean.
+struct AnnotationSheet: View {
+    let referent: GeniusInfo.Referent
+    let songURL: String?
+    @Environment(\.dismiss) private var dismiss
+    @AppStorage(TextTranslation.settingKey) private var translate = true
+    @State private var translation = TextTranslation()
+
+    /// Fragment first, then each note.
+    private var texts: [String] { [referent.fragment] + referent.notes.map(\.text) }
+
+    private func translated(_ i: Int) -> String? {
+        guard translate, translation.key == TextTranslation.key(for: texts),
+              translation.texts.indices.contains(i) else { return nil }
+        return translation.texts[i]
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(referent.fragment)
+                            .font(.title3.weight(.bold))
+                        if let t = translated(0) {
+                            Text(t).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
+                        }
+                    }
+                    .padding(.leading, 12)
+                    .overlay(alignment: .leading) {
+                        Rectangle().fill(Color.yellow).frame(width: 3)
+                    }
+                    ForEach(Array(referent.notes.enumerated()), id: \.offset) { i, note in
+                        if i > 0 { Divider() }
+                        VStack(alignment: .leading, spacing: 8) {
+                            if note.verified {
+                                Label("Verificada por el artista", systemImage: "checkmark.seal.fill")
+                                    .font(.caption.weight(.semibold))
+                                    .foregroundStyle(.green)
+                            }
+                            Text(translated(i + 1) ?? note.text).font(.body).textSelection(.enabled)
+                            if note.votes != 0 {
+                                Label("\(note.votes)", systemImage: note.votes > 0 ? "hand.thumbsup" : "hand.thumbsdown")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                    if translate, let note = translation.note, translation.key == TextTranslation.key(for: texts) {
+                        Text(note).font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let url = songURL.flatMap(URL.init(string:)) {
+                        Link(destination: url) { Label("Ver en Genius", systemImage: "arrow.up.right") }
+                            .font(.footnote)
+                    }
+                }
+                .padding(20)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .navigationTitle("Genius")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if LyricsTranslation.isAvailable {
+                    ToolbarItem(placement: .cancellationAction) { TranslateToggle(on: $translate, busy: translation.busy) }
+                }
+                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+            }
+        }
+        .translatingTexts(texts, enabled: translate, into: $translation)
+        .presentationDetents([.medium, .large])
+    }
+}
+
+/// "Acerca de la canción", samples and covers, from Genius (in the credits panel).
+struct GeniusSection: View {
+    let item: BaseItem
+    @AppStorage(Genius.tokenKey) private var token = ""
+    @State private var result: GeniusStore.Result?
+    @State private var expanded = false
+    @State private var attempt = 0
+    @AppStorage(TextTranslation.settingKey) private var translate = true
+    @State private var translation = TextTranslation()
+
+    var body: some View {
+        Group {
+            switch result {
+            case .found(let info):
+                content(info)
+            case .badToken:
+                note("Genius rechazó tu token. Revísalo en Ajustes › Genius.")
+            case .failed:
+                HStack {
+                    note("No se pudo conectar con Genius.")
+                    Button("Reintentar") { attempt += 1 }.font(.caption)
+                }
+            case nil:
+                ProgressView().frame(maxWidth: .infinity)
+            case .notFound, .noToken:
+                EmptyView()
+            }
+        }
+        .task(id: "\(item.id)|\(token)|\(attempt)") {
+            result = nil
+            result = await GeniusStore.shared.info(for: item, refresh: attempt > 0)
+        }
+        .translatingTexts(aboutTexts, enabled: translate, into: $translation)
+    }
+
+    private var aboutTexts: [String] {
+        if case .found(let info) = result, let about = info.about { return [about] }
+        return []
+    }
+
+    private var translatedAbout: String? {
+        guard translate, translation.key == TextTranslation.key(for: aboutTexts) else { return nil }
+        return translation.texts.first ?? nil
+    }
+
+    private func note(_ s: String) -> some View {
+        Text(s).font(.footnote).foregroundStyle(.secondary)
+    }
+
+    @ViewBuilder private func content(_ info: GeniusInfo) -> some View {
+        if info.about != nil || !info.relations.isEmpty {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack {
+                    Text("Acerca de la canción").font(.headline)
+                    Spacer()
+                    if info.about != nil, LyricsTranslation.isAvailable {
+                        TranslateToggle(on: $translate, busy: translation.busy)
+                    }
+                }
+                if let about = info.about {
+                    Text(translatedAbout ?? about)
+                        .font(.subheadline)
+                        .lineLimit(expanded ? nil : 6)
+                        .textSelection(.enabled)
+                    Button(expanded ? "Menos" : "Más") { withAnimation { expanded.toggle() } }
+                        .font(.subheadline.weight(.medium))
+                }
+                ForEach(info.relations, id: \.label) { r in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(r.label).font(.caption).foregroundStyle(.secondary)
+                        Text(r.songs.joined(separator: "\n")).font(.subheadline)
+                    }
+                }
+                HStack {
+                    Text(info.referents.isEmpty ? "Datos de Genius"
+                         : "Datos de Genius · \(info.referents.count) anotaciones en la letra")
+                    Spacer()
+                    if let url = URL(string: info.url) {
+                        Link(destination: url) { Label("Ver", systemImage: "arrow.up.right") }
+                    }
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+    }
+}
+
+/// Translate on/off (Genius texts), with a spinner while translating.
+struct TranslateToggle: View {
+    @Binding var on: Bool
+    var busy = false
+
+    var body: some View {
+        Button { withAnimation { on.toggle() } } label: {
+            Group {
+                if on && busy {
+                    ProgressView().controlSize(.small)
+                } else {
+                    Image(systemName: "translate")
+                }
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(width: 32, height: 32)
+            .background(Color.primary.opacity(on ? 0.2 : 0.08), in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(on ? "Ver original" : "Traducir")
     }
 }

@@ -159,10 +159,14 @@ struct TrackContextMenu: ViewModifier {
     @EnvironmentObject private var downloads: DownloadManager
     @EnvironmentObject private var favorites: FavoritesStore
     @State private var addToPlaylist = false
+    @State private var showInfo = false
 
     func body(content: Content) -> some View {
         content.contextMenu {
             FavoriteButton(item: track)
+            Button { showInfo = true } label: {
+                Label("Info de la canción", systemImage: "info.circle")
+            }
             Button { Task { await Mixes.play(from: track) } } label: {
                 Label("Mix a partir de esta", systemImage: "dot.radiowaves.left.and.right")
             }
@@ -199,6 +203,7 @@ struct TrackContextMenu: ViewModifier {
             .tint(.orange)
         }
         .sheet(isPresented: $addToPlaylist) { AddToPlaylistView(tracks: [track]) }
+        .sheet(isPresented: $showInfo) { TrackInfoSheet(track: track) }
     }
 }
 

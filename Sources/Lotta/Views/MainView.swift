@@ -7,6 +7,10 @@ struct MainView: View {
 
     var body: some View {
         TabView {
+            NavigationStack { HomeView().itemDestinations() }
+                .miniPlayer(showPlayer: $showPlayer)
+                .tabItem { Label("Inicio", systemImage: "house.fill") }
+
             NavigationStack { LibraryView().itemDestinations() }
                 .miniPlayer(showPlayer: $showPlayer)
                 .tabItem { Label("Biblioteca", systemImage: "square.stack.fill") }
