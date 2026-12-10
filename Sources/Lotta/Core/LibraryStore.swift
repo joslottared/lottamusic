@@ -341,6 +341,30 @@ final class LibraryStore: ObservableObject {
         await reloadPlaylists(client)
     }
 
+    /// Reorders the user's playlists on the server. `from` and `to` are indices
+    /// in the current `playlists` array (which only contains the user's own playlists).
+    func reorderPlaylists(from source: IndexSet, to destination: Int) async {
+        let client = ClientBox.shared.client
+        guard let client else { return }
+
+        // Build the new order
+        var reordered = playlists
+        reordered.move(fromOffsets: source, toOffset: destination)
+
+        // Send the new order to the server by updating each playlist's sort order
+        // Jellyfin supports setting playlist order via the playlist update endpoint
+        do {
+            for (index, playlist) in reordered.enumerated() {
+                try await client.updatePlaylistOrder(playlist.id, index: index)
+            }
+            playlists = reordered
+            save()
+        } catch {
+            // If it fails, reload from server to get back in sync
+            await reloadPlaylists(client)
+        }
+    }
+
     func albums(for artist: BaseItem) async -> [BaseItem] {
         if let client = ClientBox.shared.client, let fetched = try? await client.albums(artistId: artist.id) {
             return fetched
@@ -482,7 +506,14 @@ final class NetworkMonitor: ObservableObject {
         }
         checking = true
         defer { checking = false }
-        if await ServerProbe.matches(base) { return setReachable(true) }
+        // Over a Tailscale relay a single probe can take seconds or drop: one
+        // failure must not flip the whole app to offline. Try up to 3 times
+        // with a generous timeout before giving up.
+        for attempt in 0..<3 {
+            if attempt > 0 { try? await Task.sleep(for: .seconds(3)) }
+            guard !Task.isCancelled else { return }
+            if await ServerProbe.matches(base, timeout: 10) { return setReachable(true) }
+        }
         guard !Task.isCancelled else { return }
         // Only look around once per network, and only on Wi-Fi/LAN.
         if onWifi && !searchedThisNetwork {

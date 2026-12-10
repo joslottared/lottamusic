@@ -293,6 +293,11 @@ struct JellyfinClient: Sendable {
         _ = try await send("DELETE", "Playlists/\(playlistId)/Items", ["entryIds": entryIds.joined(separator: ",")])
     }
 
+    /// Updates a playlist's sort order (Jellyfin 10.9+).
+    func updatePlaylistOrder(_ playlistId: String, index: Int) async throws {
+        _ = try await send("POST", "Playlists/\(playlistId)/SortOrder", ["index": "\(index)"])
+    }
+
     /// Splits a line into timed words using Jellyfin's cues (character
     /// positions into the line's text). Nil when they don't fit the text.
     private static func words(text: String, cues: [LyricCue]) -> [Lyrics.Word]? {

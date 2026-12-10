@@ -15,6 +15,23 @@ enum RepeatMode: String, Codable {
     }
 }
 
+/// Data written to the shared App Group for the Lock Screen widget.
+struct WidgetTrackData: Codable {
+    var id: String
+    var title: String
+    var artist: String
+    var artworkItemId: String
+    var isPlaying: Bool
+    var progress: Double
+    var currentTime: TimeInterval
+    var duration: TimeInterval
+}
+
+struct WidgetData: Codable {
+    var currentTrack: WidgetTrackData?
+    var lastUpdate: Date
+}
+
 @MainActor
 final class Player: ObservableObject {
     @Published private(set) var queue: [BaseItem] = []
@@ -197,6 +214,7 @@ final class Player: ObservableObject {
                 guard self.isPlaying != playing else { return }
                 self.isPlaying = playing
                 self.updateNowPlaying()
+                self.updateWidget()
             }
         }
     }
@@ -206,6 +224,36 @@ final class Player: ObservableObject {
         guard current != nil else { return Storage.remove(Self.stateFile) }
         Storage.writeJSON(SavedState(queue: queue, index: index, time: currentTime, repeatMode: repeatMode),
                           Self.stateFile)
+    }
+
+    /// Updates the Lock Screen widget via the shared App Group.
+    private func updateWidget() {
+        guard let item = current else {
+            clearWidget()
+            return
+        }
+        let progress = duration > 0 ? currentTime / duration : 0
+        let data = WidgetTrackData(
+            id: item.id,
+            title: item.title,
+            artist: item.trackArtist,
+            artworkItemId: item.artworkItemId,
+            isPlaying: isPlaying,
+            progress: progress,
+            currentTime: currentTime,
+            duration: duration
+        )
+        let widgetData = WidgetData(currentTrack: data, lastUpdate: Date())
+        if let encoded = try? JSONEncoder().encode(widgetData) {
+            UserDefaults(suiteName: "group.com.lottamusic.lotta")?.set(encoded, forKey: "widgetData")
+        }
+    }
+
+    private func clearWidget() {
+        let widgetData = WidgetData(currentTrack: nil, lastUpdate: Date())
+        if let encoded = try? JSONEncoder().encode(widgetData) {
+            UserDefaults(suiteName: "group.com.lottamusic.lotta")?.set(encoded, forKey: "widgetData")
+        }
     }
 
     // MARK: - Queue
@@ -311,6 +359,7 @@ final class Player: ObservableObject {
         pendingResume = nil
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         Storage.remove(Self.stateFile)
+        clearWidget()
     }
 
     // MARK: - Transport
@@ -380,8 +429,12 @@ final class Player: ObservableObject {
         if i < queue.count {
             index = i
             load(autoplay: true)
-        } else if repeatMode == .all, !queue.isEmpty {
-            index = 0
+        } else if repeatMode == .all,
+                  let firstPlayable = queue.indices.first(where: { isPlayable(queue[$0]) }) {
+            // The network can disappear after the queue was created. Don't
+            // wrap to an unavailable first item: load() would fail and call
+            // advance() again forever when every item is unavailable.
+            index = firstPlayable
             load(autoplay: true)
         } else {
             player.pause()
@@ -455,6 +508,7 @@ final class Player: ObservableObject {
         updateNowPlaying()
         loadNowPlayingArtwork(for: item)
         saveState()
+        updateWidget()
     }
 
     private func observeStatus(of playerItem: AVPlayerItem, resumeAt: TimeInterval,
@@ -623,6 +677,9 @@ final class Player: ObservableObject {
             PlayHistory.shared.saveInProgress(l.item, seconds: l.seconds, startedAt: l.startedAt)
         }
         listening = l
+
+        // Update widget every ~2 seconds while playing (throttled to avoid excessive writes)
+        if Int(currentTime) % 2 == 0 { updateWidget() }
     }
 
     private func saveListening() {

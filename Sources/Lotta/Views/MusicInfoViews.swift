@@ -51,7 +51,7 @@ struct MusicInfoView: View {
     private func retry(_ title: String, _ icon: String, _ text: String) -> some View {
         VStack(spacing: 12) {
             message(title, icon, text)
-            Button("Reintentar") { attempt += 1 }
+            Button("Retry") { attempt += 1 }
                 .buttonStyle(.bordered)
         }
         .frame(maxWidth: .infinity)
@@ -64,33 +64,33 @@ struct MusicInfoView: View {
 
     @ViewBuilder private func content(_ info: MusicInfo) -> some View {
         if !info.credits.isEmpty {
-            section("Créditos") { creditList(info.credits) }
+            section("Credits") { creditList(info.credits) }
         }
         if !info.albumCredits.isEmpty {
-            section(item.isAlbum ? "Créditos" : "Créditos del álbum") { creditList(info.albumCredits) }
+            section(item.isAlbum ? "Credits" : "Album credits") { creditList(info.albumCredits) }
         }
         if info.credits.isEmpty && info.albumCredits.isEmpty {
-            Text("MusicBrainz aún no tiene créditos para \(item.isAlbum ? "esta edición" : "esta canción").")
+            Text("MusicBrainz doesn't have credits for \(item.isAlbum ? "this edition" : "this song").")
                 .font(.footnote)
                 .foregroundStyle(.secondary)
         }
 
-        section("Lanzamiento") {
+        section("Release") {
             VStack(alignment: .leading, spacing: 10) {
-                if !item.isAlbum, let a = info.albumTitle { row("Álbum", a) }
-                if let d = info.firstReleased { row("Primera vez", d) }
-                if let d = info.releaseDetail { row("Edición", d) }
-                if let l = info.label { row("Sello", l) }
+                if !item.isAlbum, let a = info.albumTitle { row("Album", a) }
+                if let d = info.firstReleased { row("First release", d) }
+                if let d = info.releaseDetail { row("Edition", d) }
+                if let l = info.label { row("Label", l) }
                 if let i = info.isrc { row("ISRC", i) }
-                if !info.genres.isEmpty { row("Géneros", info.genres.joined(separator: ", ")) }
+                if !info.genres.isEmpty { row("Genres", info.genres.joined(separator: ", ")) }
             }
         }
 
         HStack {
-            Text("Datos de MusicBrainz")
+            Text("MusicBrainz data")
             Spacer()
             if let url = info.pageURL {
-                Link(destination: url) { Label("Ver", systemImage: "arrow.up.right") }
+                Link(destination: url) { Label("View", systemImage: "arrow.up.right") }
             }
         }
         .font(.caption)
@@ -127,10 +127,10 @@ struct MusicInfoSheet: View {
         NavigationStack {
             MusicInfoView(item: item)
                 .padding(.horizontal, 20)
-                .navigationTitle("Créditos")
+                .navigationTitle("Credits")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+                    ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
                 }
         }
     }
@@ -159,10 +159,10 @@ struct CoverPickerView: View {
                 }
                 .padding(20)
             }
-            .navigationTitle("Portada")
+            .navigationTitle("Cover")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
         .task(id: musicBrainz) {
@@ -189,7 +189,7 @@ struct CoverPickerView: View {
             uploadStatus
             HStack(spacing: 12) {
                 PhotosPicker(selection: $photo, matching: .images) {
-                    Label("Elegir de Fotos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
+                    Label("Choose from Photos", systemImage: "photo.on.rectangle").frame(maxWidth: .infinity)
                 }
                 if source != nil {
                     Button { Task { await custom.reset(album: album, tracks: tracks) } } label: {
@@ -207,13 +207,13 @@ struct CoverPickerView: View {
         let status = custom.status[album.id]
         Group {
             switch status {
-            case .uploading: Label("Subiendo a Jellyfin…", systemImage: "arrow.up.circle")
-            case .uploaded: Label("También en Jellyfin", systemImage: "checkmark.circle")
-            case .restored: Label("Jellyfin volvió a la original", systemImage: "checkmark.circle")
-            case .waiting: Label("Se subirá a Jellyfin cuando haya conexión", systemImage: "clock")
-            case .notAllowed: Label("Tu usuario no puede cambiar imágenes en Jellyfin; solo cambió en este iPhone",
+            case .uploading: Label("Uploading to Jellyfin…", systemImage: "arrow.up.circle")
+            case .uploaded: Label("Also on Jellyfin", systemImage: "checkmark.circle")
+            case .restored: Label("Jellyfin reverted to original", systemImage: "checkmark.circle")
+            case .waiting: Label("Will upload to Jellyfin when connected", systemImage: "clock")
+            case .notAllowed: Label("Your user can't change images in Jellyfin; only changed on this iPhone",
                                     systemImage: "lock")
-            case nil: Text(source == nil ? "Portada del servidor" : "Portada elegida por ti")
+            case nil: Text(source == nil ? "Server cover" : "Your chosen cover")
             }
         }
         .font(.footnote)
@@ -227,13 +227,13 @@ struct CoverPickerView: View {
             HStack { Spacer(); ProgressView(); Spacer() }
         case .notFound, .failed, .busy:
             VStack(alignment: .leading, spacing: 8) {
-                Text(result == .busy ? "MusicBrainz está ocupado; no se pudieron cargar otras portadas."
-                     : result == .failed ? "No hubo respuesta de MusicBrainz; no se pudieron cargar otras portadas."
-                     : "Este álbum no está en MusicBrainz; puedes elegir una imagen de Fotos.")
+                Text(result == .busy ? "MusicBrainz is busy; couldn't load other covers."
+                     : result == .failed ? "No response from MusicBrainz; couldn't load other covers."
+                     : "This album isn't on MusicBrainz; you can choose an image from Photos.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                 if result != .notFound {
-                    Button("Reintentar") {
+                    Button("Retry") {
                         result = nil
                         Task { result = await MusicInfoStore.shared.info(for: album) }
                     }
@@ -244,12 +244,12 @@ struct CoverPickerView: View {
             let all = info.artwork.filter { $0.label.hasPrefix("Portada") } + info.editions
                 + info.artwork.filter { !$0.label.hasPrefix("Portada") }
             if all.isEmpty {
-                Text("MusicBrainz no tiene portadas de este álbum.").font(.footnote).foregroundStyle(.secondary)
+                Text("MusicBrainz has no covers for this album.").font(.footnote).foregroundStyle(.secondary)
             } else {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("Portadas y ediciones").font(.headline)
-                        Text("Toca una para verla en grande y usarla.").font(.caption).foregroundStyle(.secondary)
+                        Text("Covers and editions").font(.headline)
+                        Text("Tap one to view full size and use it.").font(.caption).foregroundStyle(.secondary)
                     }
                     LazyVGrid(columns: [GridItem(.adaptive(minimum: 100), spacing: 12)], alignment: .leading, spacing: 14) {
                         ForEach(all) { p in
@@ -277,7 +277,7 @@ struct CoverPickerView: View {
                             .buttonStyle(.plain)
                         }
                     }
-                    Text("Portadas de Cover Art Archive").font(.caption).foregroundStyle(.secondary)
+                    Text("Covers from Cover Art Archive").font(.caption).foregroundStyle(.secondary)
                 }
             }
         }
@@ -373,14 +373,14 @@ struct PictureViewer: View {
             .navigationTitle(picture.label)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
                 ToolbarItemGroup(placement: .primaryAction) {
                     if let image {
                         ShareLink(item: Image(uiImage: image), preview: SharePreview(picture.label, image: Image(uiImage: image)))
                         Button {
                             Task {
                                 let ok = await PhotoSaver.save(image)
-                                toast = ok ? "Guardada en Fotos" : "Permite el acceso a Fotos en Ajustes"
+                                toast = ok ? "Saved to Photos" : "Allow Photos access in Settings"
                                 try? await Task.sleep(for: .seconds(2))
                                 toast = nil
                             }
@@ -432,7 +432,7 @@ struct AnnotationSheet: View {
                         if i > 0 { Divider() }
                         VStack(alignment: .leading, spacing: 8) {
                             if note.verified {
-                                Label("Verificada por el artista", systemImage: "checkmark.seal.fill")
+                                Label("Verified by artist", systemImage: "checkmark.seal.fill")
                                     .font(.caption.weight(.semibold))
                                     .foregroundStyle(.green)
                             }
@@ -448,7 +448,7 @@ struct AnnotationSheet: View {
                         Text(note).font(.caption).foregroundStyle(.secondary)
                     }
                     if let url = songURL.flatMap(URL.init(string:)) {
-                        Link(destination: url) { Label("Ver en Genius", systemImage: "arrow.up.right") }
+                        Link(destination: url) { Label("View on Genius", systemImage: "arrow.up.right") }
                             .font(.footnote)
                     }
                 }
@@ -461,7 +461,7 @@ struct AnnotationSheet: View {
                 if LyricsTranslation.isAvailable {
                     ToolbarItem(placement: .cancellationAction) { TranslateToggle(on: $translate, busy: translation.busy) }
                 }
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
         }
         .translatingTexts(texts, enabled: translate, into: $translation)
@@ -485,11 +485,11 @@ struct GeniusSection: View {
             case .found(let info):
                 content(info)
             case .badToken:
-                note("Genius rechazó tu token. Revísalo en Ajustes › Genius.")
+                note("Genius rejected your token. Check it in Settings › Genius.")
             case .failed:
                 HStack {
-                    note("No se pudo conectar con Genius.")
-                    Button("Reintentar") { attempt += 1 }.font(.caption)
+                    note("Could not connect to Genius.")
+                    Button("Retry") { attempt += 1 }.font(.caption)
                 }
             case nil:
                 ProgressView().frame(maxWidth: .infinity)
@@ -576,6 +576,6 @@ struct TranslateToggle: View {
             .background(Color.primary.opacity(on ? 0.2 : 0.08), in: Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(on ? "Ver original" : "Traducir")
+        .accessibilityLabel(on ? "View original" : "Translate")
     }
 }

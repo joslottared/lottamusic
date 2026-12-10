@@ -8,6 +8,12 @@ struct ShareRequest: Identifiable {
     let selection: LyricsSelection
 }
 
+struct SleepTimerOption: Identifiable, Hashable {
+    let id: String
+    let label: String
+    let duration: TimeInterval?
+}
+
 struct NowPlayingView: View {
     @EnvironmentObject private var player: Player
     @EnvironmentObject private var downloads: DownloadManager
@@ -25,9 +31,25 @@ struct NowPlayingView: View {
     @State private var skipCount = 0
     @State private var addToPlaylist: BaseItem?
     @State private var trackInfo: BaseItem?
+    @State private var showSleepTimer = false
+    @State private var sleepTimerTask: Task<Void, Never>?
+    @State private var hapticPlayPause = false
+    @State private var hapticNext = false
+    @State private var hapticPrevious = false
+    @State private var hapticShuffle = false
+    @State private var hapticRepeat = false
     @AppStorage(MusicBrainz.settingKey) private var musicInfo = true
     @ObservedObject private var custom = CustomArtwork.shared
     @Environment(\.dismiss) private var dismiss
+
+    private let sleepTimerOptions: [SleepTimerOption] = [
+        SleepTimerOption(id: "off", label: "Off", duration: nil),
+        SleepTimerOption(id: "15", label: "15 min", duration: 15 * 60),
+        SleepTimerOption(id: "30", label: "30 min", duration: 30 * 60),
+        SleepTimerOption(id: "45", label: "45 min", duration: 45 * 60),
+        SleepTimerOption(id: "60", label: "60 min", duration: 60 * 60),
+        SleepTimerOption(id: "track", label: "End of track", duration: -1),
+    ]
 
     /// One drag, two meanings, decided by the first movement:
     /// vertical (down) closes the player, horizontal changes track.
@@ -213,31 +235,31 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
             .sensoryFeedback(.selection, trigger: liked)
-            .accessibilityLabel(liked ? "Ya no me gusta" : "Me gusta")
+            .accessibilityLabel(liked ? "Unlike" : "Like")
             Menu {
                 Button { Task { await Mixes.play(from: item) } } label: {
-                    Label("Mix a partir de esta", systemImage: "dot.radiowaves.left.and.right")
+                    Label("Mix from this", systemImage: "dot.radiowaves.left.and.right")
                 }
                 if musicInfo {
                     Button {
                         withAnimation(.easeInOut(duration: 0.25)) { panel = .credits }
                     } label: {
-                        Label("Créditos", systemImage: "info.circle")
+                        Label("Credits", systemImage: "info.circle")
                     }
                 }
                 Button { trackInfo = item } label: {
-                    Label("Info de la canción", systemImage: "waveform")
+                    Label("Track info", systemImage: "waveform")
                 }
                 Button { addToPlaylist = item } label: {
-                    Label("Añadir a playlist…", systemImage: "music.note.list")
+                    Label("Add to playlist…", systemImage: "music.note.list")
                 }
                 if downloads.isDownloaded(item.id) {
                     Button(role: .destructive) { downloads.delete([item.id]) } label: {
-                        Label("Eliminar descarga", systemImage: "trash")
+                        Label("Delete download", systemImage: "trash")
                     }
                 } else if downloads.pending[item.id] == nil {
                     Button { downloads.download([item]) } label: {
-                        Label("Descargar", systemImage: "arrow.down.circle")
+                        Label("Download", systemImage: "arrow.down.circle")
                     }
                 }
             } label: {
@@ -252,20 +274,32 @@ struct NowPlayingView: View {
     private var controls: some View {
         HStack {
             Spacer()
-            Button { player.previous() } label: {
+            Button {
+                player.previous()
+                hapticPrevious.toggle()
+            } label: {
                 Image(systemName: "backward.fill").font(.system(size: 30))
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: hapticPrevious)
             Spacer()
-            Button { player.togglePlayPause() } label: {
+            Button {
+                player.togglePlayPause()
+                hapticPlayPause.toggle()
+            } label: {
                 Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                     .font(.system(size: 50))
                     .contentTransition(.symbolEffect(.replace))
                     .frame(width: 70, height: 70)
             }
+            .sensoryFeedback(.impact(weight: .medium), trigger: hapticPlayPause)
             Spacer()
-            Button { player.next() } label: {
+            Button {
+                player.next()
+                hapticNext.toggle()
+            } label: {
                 Image(systemName: "forward.fill").font(.system(size: 30))
             }
+            .sensoryFeedback(.impact(weight: .light), trigger: hapticNext)
             Spacer()
         }
         .buttonStyle(.plain)
@@ -277,25 +311,94 @@ struct NowPlayingView: View {
             Spacer()
             AirPlayButton().frame(width: 44, height: 44)
             Spacer()
-            Button { player.toggleShuffle() } label: {
+            Button {
+                player.toggleShuffle()
+                hapticShuffle.toggle()
+            } label: {
                 Image(systemName: "shuffle")
                     .opacity(player.isShuffled ? 1 : 0.55)
                     .frame(width: 44, height: 44)
                     .background(player.isShuffled ? AnyShapeStyle(.white.opacity(0.2)) : AnyShapeStyle(.clear),
                                 in: RoundedRectangle(cornerRadius: 10))
             }
-            .accessibilityLabel(player.isShuffled ? "Desactivar aleatorio" : "Aleatorio")
+            .accessibilityLabel(player.isShuffled ? "Disable shuffle" : "Shuffle")
+            .sensoryFeedback(.selection, trigger: hapticShuffle)
             Spacer()
-            Button { player.repeatMode = player.repeatMode.next } label: {
+            Button {
+                player.repeatMode = player.repeatMode.next
+                hapticRepeat.toggle()
+            } label: {
                 Image(systemName: player.repeatMode == .one ? "repeat.1" : "repeat")
                     .opacity(player.repeatMode == .off ? 0.55 : 1)
                     .frame(width: 44, height: 44)
             }
+            .sensoryFeedback(.selection, trigger: hapticRepeat)
+            Spacer()
+            Menu {
+                ForEach(sleepTimerOptions) { option in
+                    Button {
+                        setSleepTimer(option)
+                    } label: {
+                        HStack {
+                            Text(option.label)
+                            Spacer()
+                            if isSleepTimerActive(option) {
+                                Image(systemName: "checkmark")
+                                    .foregroundStyle(.tint)
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Image(systemName: sleepTimerActive ? "timer" : "timer")
+                    .font(.title3)
+                    .foregroundStyle(sleepTimerActive ? Color.accentColor : Color.primary)
+                    .frame(width: 44, height: 44)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("Sleep timer")
             Spacer()
             panelButton(.queue, icon: "list.bullet")
         }
         .font(.title3)
         .buttonStyle(.plain)
+    }
+
+    private var sleepTimerActive: Bool {
+        sleepTimerTask != nil
+    }
+
+    private func isSleepTimerActive(_ option: SleepTimerOption) -> Bool {
+        guard let task = sleepTimerTask else { return false }
+        // We can't easily check the task's remaining time, so just check if any timer is active
+        return option.duration != nil
+    }
+
+    private func setSleepTimer(_ option: SleepTimerOption) {
+        sleepTimerTask?.cancel()
+        sleepTimerTask = nil
+
+        guard let duration = option.duration else { return }
+
+        if duration == -1 {
+            // "End of track" - stop at end of current track
+            sleepTimerTask = Task { @MainActor in
+                while !Task.isCancelled {
+                    guard let current = player.current else { return }
+                    if player.duration > 0 && player.currentTime >= player.duration - 1 {
+                        player.stop()
+                        return
+                    }
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        } else {
+            sleepTimerTask = Task { @MainActor in
+                try? await Task.sleep(for: .seconds(duration))
+                guard !Task.isCancelled else { return }
+                player.stop()
+            }
+        }
     }
 
     private func panelButton(_ target: NowPlayingPanel, icon: String) -> some View {
@@ -314,6 +417,7 @@ struct NowPlayingView: View {
 struct Scrubber: View {
     @EnvironmentObject private var player: Player
     @State private var dragValue: Double?
+    @State private var hapticSeek = false
 
     var body: some View {
         let duration = max(player.duration, 1)
@@ -333,7 +437,10 @@ struct Scrubber: View {
                     DragGesture(minimumDistance: 0)
                         .onChanged { g in dragValue = min(max(0, g.location.x / w), 1) * duration }
                         .onEnded { _ in
-                            if let v = dragValue { player.seek(to: v) }
+                            if let v = dragValue {
+                                player.seek(to: v)
+                                hapticSeek.toggle()
+                            }
                             dragValue = nil
                         }
                 )
@@ -349,6 +456,7 @@ struct Scrubber: View {
             .font(.caption.monospacedDigit())
             .opacity(0.6)
         }
+        .sensoryFeedback(.selection, trigger: hapticSeek)
     }
 }
 
@@ -360,7 +468,7 @@ struct QueueView: View {
         List {
             Section {
                 if player.upNext.isEmpty {
-                    Text("No hay más canciones en la cola.").opacity(0.6)
+                    Text("No more songs in queue.").opacity(0.6)
                 }
                 ForEach(Array(player.upNext.enumerated()), id: \.offset) { offset, item in
                     HStack(spacing: 12) {
@@ -375,14 +483,14 @@ struct QueueView: View {
                     .onTapGesture { player.jump(to: start + offset) }
                     .swipeActions {
                         Button(role: .destructive) { player.removeFromQueue(at: start + offset) } label: {
-                            Label("Quitar", systemImage: "minus.circle")
+                            Label("Remove", systemImage: "minus.circle")
                         }
                     }
                 }
                 .onMove { player.moveUpNext(from: $0, to: $1) }
                 .listRowBackground(Color.clear)
             } header: {
-                Text("A continuación").font(.headline).foregroundStyle(.white)
+                Text("Up next").font(.headline).foregroundStyle(.white)
             }
         }
         .listStyle(.plain)

@@ -17,7 +17,7 @@ struct LoginView: View {
                             .font(.system(size: 48, weight: .semibold))
                             .foregroundStyle(.tint)
                         Text("Lotta").font(.largeTitle.bold())
-                        Text("Tu música de Jellyfin, contigo.")
+                        Text("Your Jellyfin music, with you.")
                             .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity)
@@ -26,24 +26,24 @@ struct LoginView: View {
                 .listRowBackground(Color.clear)
 
                 Section {
-                    TextField("192.168.1.10:8096 o https://…", text: $server)
+                    TextField("192.168.1.10:8096 or https://…", text: $server)
                         .keyboardType(.URL)
                         .textContentType(.URL)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                 } header: {
-                    Text("Servidor")
+                    Text("Server")
                 }
 
                 Section {
-                    TextField("Usuario", text: $username)
+                    TextField("Username", text: $username)
                         .textContentType(.username)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
-                    SecureField("Contraseña", text: $password)
+                    SecureField("Password", text: $password)
                         .textContentType(.password)
                 } header: {
-                    Text("Cuenta")
+                    Text("Account")
                 }
 
                 if let error {
@@ -56,7 +56,7 @@ struct LoginView: View {
                     } label: {
                         HStack {
                             Spacer()
-                            if busy { ProgressView() } else { Text("Conectar").bold() }
+                            if busy { ProgressView() } else { Text("Connect").bold() }
                             Spacer()
                         }
                     }

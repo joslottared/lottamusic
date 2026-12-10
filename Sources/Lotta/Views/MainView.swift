@@ -9,19 +9,19 @@ struct MainView: View {
         TabView {
             NavigationStack { HomeView().itemDestinations() }
                 .miniPlayer(showPlayer: $showPlayer)
-                .tabItem { Label("Inicio", systemImage: "house.fill") }
+                .tabItem { Label("Home", systemImage: "house.fill") }
 
             NavigationStack { LibraryView().itemDestinations() }
                 .miniPlayer(showPlayer: $showPlayer)
-                .tabItem { Label("Biblioteca", systemImage: "square.stack.fill") }
+                .tabItem { Label("Library", systemImage: "square.stack.fill") }
 
             NavigationStack { DownloadsView().itemDestinations() }
                 .miniPlayer(showPlayer: $showPlayer)
-                .tabItem { Label("Descargas", systemImage: "arrow.down.circle.fill") }
+                .tabItem { Label("Downloads", systemImage: "arrow.down.circle.fill") }
 
             NavigationStack { SearchView().itemDestinations() }
                 .miniPlayer(showPlayer: $showPlayer)
-                .tabItem { Label("Buscar", systemImage: "magnifyingglass") }
+                .tabItem { Label("Search", systemImage: "magnifyingglass") }
         }
         .fullScreenCover(isPresented: $showPlayer) {
             NowPlayingView()
@@ -59,6 +59,8 @@ struct MiniPlayer: View {
     @State private var swipeOffset: CGFloat = 0
     @State private var skipCount = 0
     @State private var lyrics: Lyrics?
+    @State private var hapticPlayPause = false
+    @State private var hapticNext = false
 
     /// Current synced lyric line, if any.
     private var lyricLine: String? {
@@ -110,17 +112,25 @@ struct MiniPlayer: View {
                 }
                 .animation(.easeInOut(duration: 0.25), value: lyricLine)
                 Spacer(minLength: 4)
-                Button { player.togglePlayPause() } label: {
+                Button {
+                    player.togglePlayPause()
+                    hapticPlayPause.toggle()
+                } label: {
                     Image(systemName: player.isPlaying ? "pause.fill" : "play.fill")
                         .contentTransition(.symbolEffect(.replace))
                         .font(.title3)
                         .frame(width: 40, height: 40)
                 }
-                Button { player.next() } label: {
+                .sensoryFeedback(.impact(weight: .light), trigger: hapticPlayPause)
+                Button {
+                    player.next()
+                    hapticNext.toggle()
+                } label: {
                     Image(systemName: "forward.fill")
                         .font(.title3)
                         .frame(width: 40, height: 40)
                 }
+                .sensoryFeedback(.impact(weight: .light), trigger: hapticNext)
             }
             .buttonStyle(.plain)
             .padding(8)

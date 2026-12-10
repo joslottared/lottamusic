@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// The "Favoritos" row at the top of Playlists.
+/// The "Favorites" row at the top of Playlists.
 struct FavoritesRow: View {
     @EnvironmentObject private var favorites: FavoritesStore
 
@@ -16,8 +16,8 @@ struct FavoritesRow: View {
                     .background(LinearGradient(colors: [.lotta, .pink], startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Favoritos").lineLimit(1)
-                    Text("\(favorites.tracks.count) canciones")
+                    Text("Favorites").lineLimit(1)
+                    Text("\(favorites.tracks.count) songs")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -46,10 +46,10 @@ struct FavoritesView: View {
             if !tracks.isEmpty {
                 HStack(spacing: 12) {
                     Button { player.play(tracks) } label: {
-                        Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
                     Button { player.play(tracks, shuffle: true) } label: {
-                        Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                     }
                 }
                 .font(.body.weight(.semibold))
@@ -59,7 +59,7 @@ struct FavoritesView: View {
             }
 
             if !artists.isEmpty {
-                Section("Artistas") {
+                Section("Artists") {
                     ScrollView(.horizontal, showsIndicators: false) {
                         HStack(spacing: 16) {
                             ForEach(artists) { a in
@@ -81,12 +81,12 @@ struct FavoritesView: View {
             }
 
             if !albums.isEmpty {
-                Section("Álbumes") {
+                Section("Albums") {
                     ForEach(albums) { album in
                         NavigationLink(value: album) { AlbumRow(album: album) }
                             .swipeActions {
                                 Button(role: .destructive) { favorites.set(album, false) } label: {
-                                    Label("Quitar", systemImage: "heart.slash")
+                                    Label("Remove", systemImage: "heart.slash")
                                 }
                             }
                     }
@@ -94,14 +94,14 @@ struct FavoritesView: View {
             }
 
             if !tracks.isEmpty {
-                Section("Canciones") {
+                Section("Songs") {
                     ForEach(Array(tracks.enumerated()), id: \.element.id) { i, track in
                         TrackRow(track: track, showArtwork: true)
                             .onTapGesture { player.play(tracks, startAt: i) }
                             .trackContextMenu(track)
                             .swipeActions(edge: .trailing) {
                                 Button(role: .destructive) { favorites.set(track, false) } label: {
-                                    Label("Quitar", systemImage: "heart.slash")
+                                    Label("Remove", systemImage: "heart.slash")
                                 }
                             }
                     }
@@ -114,18 +114,18 @@ struct FavoritesView: View {
                 if favorites.syncing {
                     ProgressView()
                 } else {
-                    ContentUnavailableView("Aún no tienes favoritos", systemImage: "heart",
-                                           description: Text("Toca ♥ en el reproductor, o mantén presionada una canción y elige “Me gusta”."))
+                    ContentUnavailableView("No favorites yet", systemImage: "heart",
+                                           description: Text("Tap ♥ in the player, or long-press a song and choose “Like”."))
                 }
             }
         }
-        .navigationTitle("Favoritos")
+        .navigationTitle("Favorites")
         .toolbar {
             if !tracks.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu {
                         Button { downloads.download(tracks.filter { !downloads.isDownloaded($0.id) }) } label: {
-                            Label("Descargar canciones", systemImage: "arrow.down.circle")
+                            Label("Download songs", systemImage: "arrow.down.circle")
                         }
                         .disabled(!network.isOnline)
                     } label: {
@@ -166,7 +166,7 @@ struct GenreList: View {
                         .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
                         VStack(alignment: .leading, spacing: 2) {
                             Text(g.name).lineLimit(1)
-                            Text(g.albums.count == 1 ? "1 álbum" : "\(g.albums.count) álbumes")
+                            Text(g.albums.count == 1 ? "1 album" : "\(g.albums.count) albums")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -201,10 +201,10 @@ struct GenreView: View {
                 }
                 HStack(spacing: 12) {
                     Button { player.play(tracks) } label: {
-                        Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
                     Button { player.play(tracks, shuffle: true) } label: {
-                        Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                     }
                 }
                 .font(.body.weight(.semibold))
@@ -226,8 +226,8 @@ struct GenreView: View {
     }
 
     private var subtitle: String {
-        let albums = genre.albums.count == 1 ? "1 álbum" : "\(genre.albums.count) álbumes"
+        let albums = genre.albums.count == 1 ? "1 album" : "\(genre.albums.count) albums"
         if tracks.isEmpty { return albums }
-        return "\(albums) · \(tracks.count) canciones"
+        return "\(albums) · \(tracks.count) songs"
     }
 }

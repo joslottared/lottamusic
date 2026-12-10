@@ -12,33 +12,56 @@ struct LibraryView: View {
     @AppStorage("lotta.library.downloadedOnly") private var downloadedOnly = false
     @State private var showSettings = false
     @State private var showWrapped = false
+    @State private var searchText = ""
 
     private var onlyDownloaded: Bool { downloadedOnly || !network.isOnline }
 
-    private var albums: [BaseItem] {
+    private var allAlbums: [BaseItem] {
         onlyDownloaded ? downloads.downloadedAlbums : library.albums
     }
 
-    private var artists: [BaseItem] {
+    private var allArtists: [BaseItem] {
         guard onlyDownloaded else { return library.artists }
         let names = Set(downloads.downloadedAlbums.compactMap(\.albumArtist))
         return library.artists.filter { names.contains($0.title) }
     }
 
-    private var playlists: [BaseItem] {
+    private var allPlaylists: [BaseItem] {
         onlyDownloaded ? downloads.downloadedPlaylists : library.playlists
+    }
+
+    private var albums: [BaseItem] {
+        filter(allAlbums)
+    }
+
+    private var artists: [BaseItem] {
+        filter(allArtists)
+    }
+
+    private var playlists: [BaseItem] {
+        filter(allPlaylists)
     }
 
     private var genres: [LibraryStore.Genre] { library.genres(of: albums) }
 
+    private func filter(_ items: [BaseItem]) -> [BaseItem] {
+        guard !searchText.isEmpty else { return items }
+        let query = searchText.lowercased()
+        return items.filter { item in
+            item.title.lowercased().contains(query) ||
+            item.albumArtist?.lowercased().contains(query) == true ||
+            item.artists?.contains { $0.lowercased().contains(query) } == true
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(spacing: 16) {
-                Picker("Sección", selection: $tab) {
-                    Text("Álbumes").tag(LibraryTab.albums)
-                    Text("Artistas").tag(LibraryTab.artists)
+                Picker("Section", selection: $tab) {
+                    Text("Albums").tag(LibraryTab.albums)
+                    Text("Artists").tag(LibraryTab.artists)
                     Text("Playlists").tag(LibraryTab.playlists)
-                    Text("Géneros").tag(LibraryTab.genres)
+                    Text("Genres").tag(LibraryTab.genres)
                 }
                 .pickerStyle(.segmented)
                 .padding(.horizontal)
@@ -52,15 +75,15 @@ struct LibraryView: View {
                 }
 
                 if !network.isOnline {
-                    Label(network.hasNetwork ? "Servidor no disponible · mostrando tus descargas"
-                                             : "Sin conexión · mostrando tus descargas",
+                    Label(network.hasNetwork ? "Server unavailable · showing your downloads"
+                                             : "Offline · showing your downloads",
                           systemImage: network.hasNetwork ? "server.rack" : "wifi.slash")
                         .font(.footnote.weight(.medium))
                         .foregroundStyle(.secondary)
                 } else if downloadedOnly {
                     // Make the filter obvious (and easy to turn off).
                     Button { downloadedOnly = false } label: {
-                        Label("Mostrando solo lo descargado · Ver todo", systemImage: "arrow.down.circle.fill")
+                        Label("Showing downloads only · Show all", systemImage: "arrow.down.circle.fill")
                             .font(.footnote.weight(.medium))
                     }
                 } else if let err = library.lastError, library.albums.isEmpty {
@@ -80,8 +103,8 @@ struct LibraryView: View {
                         if albums.isEmpty {
                             emptyState
                         } else {
-                            ContentUnavailableView("Sin géneros todavía", systemImage: "guitars",
-                                                   description: Text("Desliza hacia abajo para actualizar la biblioteca y traer los géneros de tus álbumes."))
+                            ContentUnavailableView("No genres yet", systemImage: "guitars",
+                                                   description: Text("Pull down to refresh the library and fetch genres from your albums."))
                                 .padding(.top, 40)
                         }
                     } else {
@@ -107,13 +130,14 @@ struct LibraryView: View {
             .padding(.bottom, 20)
             .animation(.spring(response: 0.35), value: library.isSyncing)
         }
-        .navigationTitle("Biblioteca")
+        .searchable(text: $searchText, prompt: "Search library")
+        .navigationTitle("Library")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Button { downloadedOnly.toggle() } label: {
                     Image(systemName: downloadedOnly ? "arrow.down.circle.fill" : "arrow.down.circle")
                 }
-                .accessibilityLabel("Solo descargado")
+                .accessibilityLabel("Downloads only")
             }
             ToolbarItem(placement: .topBarLeading) {
                 Button { showWrapped = true } label: { Image(systemName: "sparkles") }
@@ -127,7 +151,7 @@ struct LibraryView: View {
                         Image(systemName: "arrow.triangle.2.circlepath")
                     }
                     .disabled(!network.isOnline)
-                    .accessibilityLabel("Sincronizar biblioteca")
+                    .accessibilityLabel("Sync library")
                 }
                 Button { showSettings = true } label: { Image(systemName: "gearshape") }
             }
@@ -142,12 +166,12 @@ struct LibraryView: View {
         if library.isRefreshing {
             ProgressView().padding(.top, 60)
         } else if onlyDownloaded {
-            ContentUnavailableView("Nada descargado aún", systemImage: "arrow.down.circle",
-                                   description: Text("Abre un álbum y toca ↓ para escucharlo sin conexión."))
+            ContentUnavailableView("Nothing downloaded yet", systemImage: "arrow.down.circle",
+                                   description: Text("Open an album and tap ↓ to listen offline."))
                 .padding(.top, 40)
         } else {
-            ContentUnavailableView("Biblioteca vacía", systemImage: "music.note.list",
-                                   description: Text("Desliza hacia abajo para actualizar."))
+            ContentUnavailableView("Empty library", systemImage: "music.note.list",
+                                   description: Text("Pull down to refresh."))
                 .padding(.top, 40)
         }
     }
@@ -215,11 +239,11 @@ struct AlbumView: View {
                     .swipeActions(edge: .trailing) {
                         if downloads.isDownloaded(track.id) {
                             Button(role: .destructive) { downloads.delete([track.id]) } label: {
-                                Label("Eliminar", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                         } else {
                             Button { downloads.download([track], album: album) } label: {
-                                Label("Descargar", systemImage: "arrow.down")
+                                Label("Download", systemImage: "arrow.down")
                             }
                             .tint(.lotta)
                         }
@@ -241,18 +265,18 @@ struct AlbumView: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button { Task { await Mixes.play(from: album) } } label: {
-                        Label("Mix a partir de este álbum", systemImage: "dot.radiowaves.left.and.right")
+                        Label("Mix from this album", systemImage: "dot.radiowaves.left.and.right")
                     }
                     Button { addToPlaylist = true } label: {
-                        Label("Añadir a playlist…", systemImage: "text.badge.plus")
+                        Label("Add to playlist…", systemImage: "text.badge.plus")
                     }
                     .disabled(tracks.isEmpty)
                     Button { showCover = true } label: {
-                        Label("Cambiar portada…", systemImage: "photo")
+                        Label("Change cover…", systemImage: "photo")
                     }
                     if musicInfo {
                         Button { showInfo = true } label: {
-                            Label("Créditos", systemImage: "info.circle")
+                            Label("Credits", systemImage: "info.circle")
                         }
                     }
                 } label: {
@@ -281,7 +305,7 @@ struct AlbumView: View {
                 // Tap the cover to change it.
                 .onTapGesture { showCover = true }
                 .accessibilityAddTraits(.isButton)
-                .accessibilityHint("Cambiar portada")
+                .accessibilityHint("Change cover")
             VStack(spacing: 4) {
                 Text(album.title)
                     .font(.title2.bold())
@@ -296,10 +320,10 @@ struct AlbumView: View {
             }
             HStack(spacing: 12) {
                 Button { player.play(tracks) } label: {
-                    Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 Button { player.play(tracks, shuffle: true) } label: {
-                    Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                 }
             }
             .font(.body.weight(.semibold))
@@ -313,7 +337,7 @@ struct AlbumView: View {
 
     private var footer: String {
         let minutes = Int(tracks.compactMap(\.duration).reduce(0, +) / 60)
-        return "\(tracks.count) canciones · \(minutes) min"
+        return "\(tracks.count) songs · \(minutes) min"
     }
 
     @ViewBuilder private var downloadButton: some View {
@@ -321,7 +345,7 @@ struct AlbumView: View {
         case .done:
             Menu {
                 Button(role: .destructive) { downloads.delete(albumId: album.id) } label: {
-                    Label("Eliminar descarga", systemImage: "trash")
+                    Label("Delete download", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "arrow.down.circle.fill")
@@ -365,10 +389,10 @@ struct ArtistView: View {
                     Text(artist.title).font(.title.bold()).multilineTextAlignment(.center)
                     HStack(spacing: 12) {
                         Button { player.play(tracks) } label: {
-                            Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                            Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                         }
                         Button { player.play(tracks, shuffle: true) } label: {
-                            Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                            Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                         }
                     }
                     .font(.body.weight(.semibold))
@@ -401,7 +425,7 @@ struct ArtistView: View {
                 Button { Task { await Mixes.play(from: artist) } } label: {
                     Image(systemName: "dot.radiowaves.left.and.right")
                 }
-                .accessibilityLabel("Mix del artista")
+                .accessibilityLabel("Artist mix")
             }
         }
         .task {
@@ -416,7 +440,7 @@ struct ArtistView: View {
     private func popular(_ top: [BaseItem]) -> some View {
         let shown = Array(top.prefix(showAllTop ? 10 : 5))
         return VStack(alignment: .leading, spacing: 6) {
-            Text("Las que más escuchas").font(.title3.bold())
+            Text("Most played").font(.title3.bold())
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, track in
                 TrackRow(track: track, showArtwork: true)
                     .padding(.vertical, 4)
@@ -425,7 +449,7 @@ struct ArtistView: View {
                 if i < shown.count - 1 { Divider().padding(.leading, 56) }
             }
             if top.count > 5 {
-                Button(showAllTop ? "Ver menos" : "Ver más") {
+                Button(showAllTop ? "Show less" : "Show more") {
                     withAnimation { showAllTop.toggle() }
                 }
                 .font(.subheadline.weight(.medium))
@@ -437,7 +461,7 @@ struct ArtistView: View {
 
     private func similarRow(_ artists: [BaseItem]) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Artistas parecidos").font(.title3.bold()).padding(.horizontal)
+            Text("Similar artists").font(.title3.bold()).padding(.horizontal)
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 16) {
                     ForEach(artists) { a in
@@ -463,7 +487,7 @@ struct ArtistView: View {
             ? bioTranslation.texts.first ?? nil : nil
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Biografía").font(.title3.bold())
+                Text("Bio").font(.title3.bold())
                 Spacer()
                 if LyricsTranslation.isAvailable, bioTranslation.note != nil || bioTranslation.busy || !translateBio {
                     TranslateToggle(on: $translateBio, busy: bioTranslation.busy)
@@ -475,10 +499,10 @@ struct ArtistView: View {
                 .lineLimit(bioExpanded ? nil : 4)
                 .textSelection(.enabled)
             HStack {
-                Button(bioExpanded ? "Menos" : "Más") { withAnimation { bioExpanded.toggle() } }
+                Button(bioExpanded ? "Less" : "More") { withAnimation { bioExpanded.toggle() } }
                     .font(.subheadline.weight(.medium))
                 Spacer()
-                let parts = [source.map { "Fuente: \($0)" }, translated != nil ? bioTranslation.note : nil].compactMap { $0 }
+                let parts = [source.map { "Source: \($0)" }, translated != nil ? bioTranslation.note : nil].compactMap { $0 }
                 if !parts.isEmpty {
                     Text(parts.joined(separator: " · ")).font(.caption).foregroundStyle(.tertiary)
                 }
@@ -514,7 +538,7 @@ struct DownloadsView: View {
         let pending = downloads.pending.values.sorted { $0.title < $1.title }
         List {
             if !pending.isEmpty {
-                Section("Descargando") {
+                Section("Downloading") {
                     ForEach(pending) { item in
                         HStack(spacing: 12) {
                             ArtworkView(itemId: item.artworkItemId, cornerRadius: 4).frame(width: 40, height: 40)
@@ -526,7 +550,7 @@ struct DownloadsView: View {
                             DownloadIndicator(state: downloads.state(for: item.id))
                         }
                         .swipeActions {
-                            Button("Cancelar", role: .destructive) { downloads.cancel([item.id]) }
+                            Button("Cancel", role: .destructive) { downloads.cancel([item.id]) }
                         }
                     }
                 }
@@ -545,15 +569,15 @@ struct DownloadsView: View {
                                 .background(LinearGradient(colors: [.lotta, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
                                             in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                             VStack(alignment: .leading, spacing: 2) {
-                                Text("Lo que más escuchas")
-                                Text("\(downloads.autoTracks.count) canciones · \(ByteCountFormatter.string(fromByteCount: downloads.autoBytes, countStyle: .file))")
+                                Text("Most played")
+                                Text("\(downloads.autoTracks.count) songs · \(ByteCountFormatter.string(fromByteCount: downloads.autoBytes, countStyle: .file))")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
                     }
                 } header: {
-                    Text("Automáticas")
+                    Text("Automatic")
                 }
             }
 
@@ -561,11 +585,11 @@ struct DownloadsView: View {
                 Section("Playlists") {
                     ForEach(playlists) { p in
                         NavigationLink(value: p) {
-                            AlbumRow(album: p, subtitle: "\(downloads.tracks(inPlaylist: p.id).count) canciones")
+                            AlbumRow(album: p, subtitle: "\(downloads.tracks(inPlaylist: p.id).count) songs")
                         }
                         .swipeActions {
                             Button(role: .destructive) { downloads.delete(playlistId: p.id) } label: {
-                                Label("Eliminar", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                     }
@@ -576,34 +600,34 @@ struct DownloadsView: View {
                 Section {
                     ForEach(albums) { album in
                         NavigationLink(value: album) {
-                            AlbumRow(album: album, subtitle: "\(downloads.tracks(inAlbum: album.id).count) canciones · \(album.artistLine)")
+                            AlbumRow(album: album, subtitle: "\(downloads.tracks(inAlbum: album.id).count) songs · \(album.artistLine)")
                         }
                         .swipeActions {
                             Button(role: .destructive) { downloads.delete(albumId: album.id) } label: {
-                                Label("Eliminar", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                         }
                     }
                 } header: {
-                    Text("\(downloads.downloaded.count) canciones · \(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))")
+                    Text("\(downloads.downloaded.count) songs · \(ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))")
                 }
             }
         }
         .listStyle(.insetGrouped)
         .overlay {
             if albums.isEmpty && playlists.isEmpty && pending.isEmpty && downloads.autoIds.isEmpty {
-                ContentUnavailableView("Sin descargas", systemImage: "arrow.down.circle",
-                                       description: Text("Toca ↓ en un álbum para tenerlo sin conexión."))
+                ContentUnavailableView("No downloads", systemImage: "arrow.down.circle",
+                                       description: Text("Tap ↓ on an album to have it offline."))
             }
         }
-        .navigationTitle("Descargas")
+        .navigationTitle("Downloads")
         .toolbar {
             if !downloads.downloaded.isEmpty {
                 ToolbarItem(placement: .topBarTrailing) {
                     Button { player.play(downloads.allTracks, shuffle: true) } label: {
                         Image(systemName: "shuffle")
                     }
-                    .accessibilityLabel("Aleatorio de todo lo descargado")
+                    .accessibilityLabel("Shuffle all downloads")
                 }
             }
         }
@@ -625,12 +649,12 @@ struct SearchView: View {
         let playlists = results.filter(\.isPlaylist)
         List {
             if !artists.isEmpty {
-                Section("Artistas") {
+                Section("Artists") {
                     ForEach(artists) { a in NavigationLink(value: a) { ArtistRow(artist: a) } }
                 }
             }
             if !albums.isEmpty {
-                Section("Álbumes") {
+                Section("Albums") {
                     ForEach(albums) { a in NavigationLink(value: a) { AlbumRow(album: a) } }
                 }
             }
@@ -640,7 +664,7 @@ struct SearchView: View {
                 }
             }
             if !songs.isEmpty {
-                Section("Canciones") {
+                Section("Songs") {
                     ForEach(Array(songs.enumerated()), id: \.element.id) { i, s in
                         TrackRow(track: s, showArtwork: true)
                             .onTapGesture { player.play(songs, startAt: i) }
@@ -652,14 +676,14 @@ struct SearchView: View {
         .listStyle(.plain)
         .overlay {
             if query.isEmpty {
-                ContentUnavailableView("Busca en tu biblioteca", systemImage: "magnifyingglass",
-                                       description: Text("Artistas, álbumes o canciones."))
+                ContentUnavailableView("Search your library", systemImage: "magnifyingglass",
+                                       description: Text("Artists, albums, or songs."))
             } else if results.isEmpty && !searching && query.count >= 2 {
                 ContentUnavailableView.search(text: query)
             }
         }
-        .searchable(text: $query, prompt: "Artistas, álbumes o canciones")
-        .navigationTitle("Buscar")
+        .searchable(text: $query, prompt: "Artists, albums, or songs")
+        .navigationTitle("Search")
         .task(id: query) {
             guard query.count >= 2 else { results = []; return }
             try? await Task.sleep(for: .milliseconds(300))
@@ -708,144 +732,144 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 if let c = model.creds {
-                    Section("Cuenta") {
-                        LabeledContent("Servidor", value: c.serverURL.host ?? c.serverURL.absoluteString)
-                        LabeledContent("Usuario", value: c.userName)
+                    Section("Account") {
+                        LabeledContent("Server", value: c.serverURL.host ?? c.serverURL.absoluteString)
+                        LabeledContent("Username", value: c.userName)
                     }
                 }
 
                 Section {
-                    Picker("Streaming en Wi‑Fi", selection: $streamQuality) {
+                    Picker("Streaming on Wi‑Fi", selection: $streamQuality) {
                         ForEach(AudioQuality.allCases) { Text($0.label).tag($0) }
                     }
-                    Picker("Streaming con datos", selection: $cellularQuality) {
+                    Picker("Streaming on cellular", selection: $cellularQuality) {
                         ForEach(AudioQuality.allCases) { Text($0.label).tag($0) }
                     }
-                    Picker("Descargas", selection: $downloadQuality) {
+                    Picker("Downloads", selection: $downloadQuality) {
                         ForEach(AudioQuality.allCases) { Text($0.label).tag($0) }
                     }
                 } header: {
-                    Text("Calidad de audio")
+                    Text("Audio quality")
                 } footer: {
-                    Text("“Original” usa el archivo tal cual (FLAC, ALAC, AAC, MP3). Si iOS no soporta el formato, o en Alta y Ahorro, el servidor lo convierte: en streaming a AAC por segmentos, que puedes adelantar al instante; en descargas, a MP3. “Con datos” aplica en datos móviles, hotspot o Modo de datos reducidos.")
+                    Text("“Original” uses the file as-is (FLAC, ALAC, AAC, MP3). If iOS doesn't support the format, or on High and Saver, the server converts it: in streaming to segmented AAC (instant seeking); in downloads to MP3. “Cellular” applies on mobile data, hotspot, or Low Data Mode.")
                 }
 
                 Section {
                     Toggle("Automix", isOn: $automix)
-                    Toggle("Normalizar volumen", isOn: $normalize)
+                    Toggle("Normalize volume", isOn: $normalize)
                         .onChange(of: normalize) { AppModel.shared.player.applyNormalization() }
                 } header: {
-                    Text("Reproducción")
+                    Text("Playback")
                 } footer: {
-                    Text("Automix mezcla cada canción con la siguiente como un DJ. En las canciones descargadas, Lotta analiza el ritmo para empatar los beats y ajusta un poco el tempo sin cambiar el tono. En streaming, o si el ritmo no es claro, hace un fundido suave. Las pistas seguidas del mismo álbum no se mezclan. Normalizar baja las canciones muy fuertes para que todas suenen parecido; usa el análisis de tu servidor (Jellyfin 10.9+, tarea “Normalización de audio”) y funciona después de sincronizar la biblioteca.")
+                    Text("Automix blends each song into the next like a DJ. For downloaded tracks, Lotta analyzes the beat to match tempos and slightly adjusts tempo without changing pitch. For streaming, or when the beat isn't clear, it uses a smooth crossfade. Consecutive tracks from the same album don't mix. Normalize lowers very loud songs so everything sounds similar; it uses your server's analysis (Jellyfin 10.9+, “Audio Normalization” task) and works after syncing the library.")
                 }
 
                 Section {
                     if let sync = library.sync {
                         SyncProgressRow(sync: sync)
-                        Button("Cancelar", role: .destructive) { library.cancelSync() }
+                        Button("Cancel", role: .destructive) { library.cancelSync() }
                     } else {
                         Button {
                             library.startSync()
                         } label: {
-                            Label("Sincronizar biblioteca", systemImage: "arrow.triangle.2.circlepath")
+                            Label("Sync library", systemImage: "arrow.triangle.2.circlepath")
                         }
                         .disabled(!network.isOnline)
                     }
-                    LabeledContent("Última sincronización") {
+                    LabeledContent("Last sync") {
                         if let last = library.lastSync {
                             Text(last, format: .relative(presentation: .named))
                         } else {
-                            Text("Nunca")
+                            Text("Never")
                         }
                     }
-                    Toggle("Sincronizar al abrir la app", isOn: $autoSync)
-                    Toggle("Guardar portadas", isOn: $syncArtwork)
+                    Toggle("Sync on app open", isOn: $autoSync)
+                    Toggle("Save artwork", isOn: $syncArtwork)
                 } header: {
-                    Text("Biblioteca")
+                    Text("Library")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if let summary = library.lastSyncSummary { Text(summary) }
                         if let err = library.lastError, !library.isSyncing {
                             Text(err).foregroundStyle(.red)
                         }
-                        Text("Guarda álbumes, artistas, playlists y sus canciones para navegar sin conexión, y actualiza tus playlists y álbumes descargados con los cambios del servidor. Al abrir la app se sincroniza como máximo una vez al día.")
+                        Text("Saves albums, artists, playlists, and their songs for offline browsing, and updates your downloaded playlists and albums with server changes. On app open, syncs at most once a day.")
                     }
                 }
 
                 Section {
-                    Toggle("Buscar letras en LRCLIB", isOn: $lrclib)
+                    Toggle("Search lyrics on LRCLIB", isOn: $lrclib)
                         .onChange(of: lrclib) { _, on in
                             if on { Task { await LyricsStore.shared.forgetMissing() } }
                         }
-                    Toggle("Palabra por palabra estimado", isOn: $estimateWords)
+                    Toggle("Estimated word-by-word", isOn: $estimateWords)
                     if LyricsTranslation.isAvailable {
-                        Picker("Traducir al", selection: $translateTarget) {
+                        Picker("Translate to", selection: $translateTarget) {
                             ForEach(LyricsTranslation.targets, id: \.id) { Text($0.name).tag($0.id) }
                         }
                     }
                 } header: {
-                    Text("Letras")
+                    Text("Lyrics")
                 } footer: {
-                    Text("Si tu servidor no tiene la letra, Lotta la busca en lrclib.net (base de letras gratuita). Se envían el título, artista, álbum y duración de la canción. Cuando la letra solo está sincronizada por línea, Lotta reparte el tiempo de cada línea entre sus palabras para iluminarlas una por una (aproximado). La traducción la hace el traductor de Apple en el iPhone, sin enviar la letra a ningún servidor.")
+                    Text("If your server doesn't have lyrics, Lotta searches lrclib.net (free lyrics database). The song's title, artist, album, and duration are sent. When lyrics are only line-synced, Lotta divides each line's time among its words to highlight them one by one (approximate). Translation uses Apple's on-device translator on iPhone, without sending lyrics to any server.")
                 }
 
                 Section {
-                    Toggle("Créditos y portadas de MusicBrainz", isOn: $musicInfo)
+                    Toggle("MusicBrainz credits & artwork", isOn: $musicInfo)
                     if musicInfo {
-                        Button("Borrar datos guardados") { Task { await MusicInfoStore.shared.clearAll() } }
+                        Button("Clear cached data") { Task { await MusicInfoStore.shared.clearAll() } }
                     }
                 } header: {
-                    Text("Información")
+                    Text("Info")
                 } footer: {
-                    Text("Toca la portada en el reproductor para ver quién compuso, produjo y tocó en la canción, cuándo salió y el sello. En un álbum, toca su portada para cambiarla por la de otra edición o una de tus fotos: se sube también a Jellyfin (si tu usuario puede editar) y “Original” la regresa. Los datos vienen de musicbrainz.org y coverartarchive.org (bases abiertas y gratuitas): se envían el título, artista y álbum, o los identificadores de MusicBrainz de tus archivos si los tienen. Se guardan en el teléfono para verlos sin conexión.")
+                    Text("Tap the cover in the player to see who composed, produced, and played on the song, when it was released, and the label. On an album, tap its cover to change it to another edition or one of your photos: it also uploads to Jellyfin (if your user can edit), and “Original” restores it. Data comes from musicbrainz.org and coverartarchive.org (free open databases): the title, artist, and album are sent, or your files' MusicBrainz IDs if they have them. Cached on the phone for offline viewing.")
                 }
 
                 Section {
-                    TextField("Token de acceso", text: $geniusToken)
+                    TextField("Access token", text: $geniusToken)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .font(.footnote.monospaced())
                         .onChange(of: geniusToken) { Task { await GeniusStore.shared.clearAll() } }
                     if geniusToken.isEmpty {
                         Link(destination: URL(string: "https://genius.com/api-clients")!) {
-                            Label("Crear token en genius.com", systemImage: "arrow.up.right")
+                            Label("Create token on genius.com", systemImage: "arrow.up.right")
                         }
                     }
                 } header: {
                     Text("Genius")
                 } footer: {
-                    Text("Muestra en la letra las explicaciones de Genius (toca 💬 en la letra y luego un verso resaltado) y, en los créditos, la historia de la canción y sus samples. Para el token: entra a genius.com/api-clients con tu cuenta de Genius, toca “New API Client”, ponle de nombre Lotta y como “App Website URL” https://github.com/joslottared/lottamusic (con https://), guarda y toca “Generate Access Token”. Copia ese token y pégalo aquí. Se envían a Genius el título y el artista de la canción.")
+                    Text("Shows Genius annotations in lyrics (tap 💬 in lyrics then a highlighted line) and, in credits, the song's story and samples. For the token: go to genius.com/api-clients with your Genius account, tap “New API Client”, name it Lotta, set “App Website URL” to https://github.com/joslottared/lottamusic (with https://), save, and tap “Generate Access Token”. Copy that token and paste it here. The song's title and artist are sent to Genius.")
                 }
 
                 Section {
-                    Toggle("Descargar lo que más escuchas", isOn: $autoEnabled)
+                    Toggle("Download what you play most", isOn: $autoEnabled)
                     if autoEnabled {
-                        Picker("Espacio máximo", selection: $autoLimit) {
+                        Picker("Max space", selection: $autoLimit) {
                             ForEach(AutoDownloadSettings.limits, id: \.self) { Text("\($0) GB").tag($0) }
                         }
-                        Toggle("Solo con Wi‑Fi", isOn: $autoWifiOnly)
+                        Toggle("Wi‑Fi only", isOn: $autoWifiOnly)
                     }
                     if autoEnabled {
-                        Toggle("Incluir siempre tus favoritos", isOn: $autoFavorites)
+                        Toggle("Always include favorites", isOn: $autoFavorites)
                     }
-                    Toggle("Mantener al día las playlists descargadas", isOn: $autoPlaylists)
+                    Toggle("Keep downloaded playlists up to date", isOn: $autoPlaylists)
                     Button {
                         Task { await autoDownloads.run(force: true) }
                     } label: {
                         HStack {
-                            Text("Actualizar ahora")
+                            Text("Update now")
                             Spacer()
                             if autoDownloads.running { ProgressView() }
                         }
                     }
                     .disabled(!network.isOnline || autoDownloads.running)
                 } header: {
-                    Text("Descargas automáticas")
+                    Text("Auto downloads")
                 } footer: {
                     VStack(alignment: .leading, spacing: 4) {
                         if let summary = autoDownloads.lastSummary { Text(summary) }
-                        Text("Lotta guarda en el teléfono las canciones que más repites (las de los últimos meses pesan más, junto con los conteos de tu servidor) hasta el espacio que elijas, y cambia las que ya no escuchas. Lo que descargas tú nunca se borra solo. Las playlists descargadas reciben las canciones nuevas del servidor varias veces al día.")
+                        Text("Lotta saves the songs you repeat most (recent months weigh more, along with your server's play counts) up to the space you choose, and swaps out ones you no longer play. What you download yourself never gets deleted automatically. Downloaded playlists receive new songs from the server several times a day.")
                     }
                 }
                 .onChange(of: autoEnabled) { autoDownloads.schedule(after: 1) }
@@ -865,71 +889,71 @@ struct SettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Atajos de Siri")
+                    Text("Siri shortcuts")
                 } footer: {
-                    Text("Toca uno para copiarlo. En la app Atajos crea un atajo nuevo con la acción “Abrir URL”, pega el enlace y ponle un nombre, por ejemplo “Pon mis favoritos”. Luego di “Oye Siri, pon mis favoritos”. También puedes ponerlo en la pantalla de inicio o en el botón de Acción.")
+                    Text("Tap one to copy it. In the Shortcuts app, create a new shortcut with the “Open URL” action, paste the link, and name it, e.g., “Play my favorites”. Then say “Hey Siri, play my favorites”. You can also add it to the Home Screen or Action Button.")
                 }
 
                 Section {
-                    Toggle("Avisar al servidor lo que escuchas", isOn: $reportPlays)
-                    Toggle("Sumar lo que escuchas en otras apps", isOn: $otherApps)
+                    Toggle("Report plays to server", isOn: $reportPlays)
+                    Toggle("Add plays from other apps", isOn: $otherApps)
                         .onChange(of: otherApps) { Task { await history.syncOtherApps(force: true) } }
                     if otherApps {
-                        LabeledContent("Otras apps") {
+                        LabeledContent("Other apps") {
                             switch history.serverStatus {
                             case .syncing: ProgressView()
-                            case .ok(let n): Text("\(n) reproducciones")
-                            case .notAdmin: Text("Requiere administrador").foregroundStyle(.orange)
-                            case .missing: Text("Sin plugin").foregroundStyle(.orange)
-                            case .failed: Text("Sin conexión")
+                            case .ok(let n): Text("\(n) plays")
+                            case .notAdmin: Text("Requires admin").foregroundStyle(.orange)
+                            case .missing: Text("Missing plugin").foregroundStyle(.orange)
+                            case .failed: Text("No connection")
                             case .unknown, .off: Text("—")
                             }
                         }
                     }
-                    Button("Borrar historial", role: .destructive) { confirmClearHistory = true }
+                    Button("Clear history", role: .destructive) { confirmClearHistory = true }
                 } header: {
-                    Text("Historial y Wrapped")
+                    Text("History & Wrapped")
                 } footer: {
-                    Text("Lotta anota cada canción que escuchas 30 segundos o más para tus recaps de la semana, del mes y del año, y para las descargas automáticas. El historial se guarda en este iPhone. Si avisas al servidor, Jellyfin ve lo que suena en Lotta (panel, conteo de reproducciones y el plugin Playback Reporting). “Otras apps” suma lo que el plugin Playback Reporting registró en Finamp, la web, etc.; necesita que tu usuario sea administrador.")
+                    Text("Lotta logs each song you play for 30+ seconds for your weekly, monthly, and yearly recaps, and for auto downloads. History is stored on this iPhone. If you report to the server, Jellyfin sees what plays in Lotta (dashboard, play counts, and the Playback Reporting plugin). “Other apps” adds what the Playback Reporting plugin logged in Finamp, the web, etc.; requires your user to be an admin.")
                 }
 
-                Section("Almacenamiento") {
-                    LabeledContent("Descargas",
+                Section("Storage") {
+                    LabeledContent("Downloads",
                                    value: ByteCountFormatter.string(fromByteCount: downloads.totalBytes, countStyle: .file))
-                    Button("Eliminar todas las descargas", role: .destructive) { confirmDelete = true }
+                    Button("Delete all downloads", role: .destructive) { confirmDelete = true }
                         .disabled(downloads.downloaded.isEmpty)
                 }
 
                 Section {
-                    Button("Cerrar sesión", role: .destructive) { confirmLogout = true }
+                    Button("Sign out", role: .destructive) { confirmLogout = true }
                 } footer: {
                     Text("Lotta \(JellyfinClient.clientVersion)")
                 }
             }
-            .navigationTitle("Ajustes")
+            .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
-            .confirmationDialog("¿Borrar todo tu historial?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
-                Button("Borrar historial", role: .destructive) { PlayHistory.shared.clearAll() }
+            .confirmationDialog("Clear all history?", isPresented: $confirmClearHistory, titleVisibility: .visible) {
+                Button("Clear history", role: .destructive) { PlayHistory.shared.clearAll() }
             } message: {
-                Text("Se pierden tus Wrapped y las descargas automáticas dejan de saber qué te gusta.")
+                Text("You'll lose your Wrapped and auto downloads won't know what you like.")
             }
-            .confirmationDialog("¿Eliminar todas las descargas?", isPresented: $confirmDelete, titleVisibility: .visible) {
-                Button("Eliminar", role: .destructive) { downloads.deleteAll() }
+            .confirmationDialog("Delete all downloads?", isPresented: $confirmDelete, titleVisibility: .visible) {
+                Button("Delete", role: .destructive) { downloads.deleteAll() }
             }
-            .confirmationDialog("¿Qué hacemos con tus descargas?", isPresented: $confirmLogout, titleVisibility: .visible) {
-                Button("Cerrar sesión y conservarlas") {
+            .confirmationDialog("What to do with your downloads?", isPresented: $confirmLogout, titleVisibility: .visible) {
+                Button("Sign out and keep them") {
                     dismiss()
                     model.logout(keepDownloads: true)
                 }
-                Button("Cerrar sesión y borrarlas", role: .destructive) {
+                Button("Sign out and delete them", role: .destructive) {
                     dismiss()
                     model.logout(keepDownloads: false)
                 }
             } message: {
-                Text("Si las conservas, siguen en el teléfono cuando vuelvas a entrar a tu servidor.")
+                Text("If you keep them, they stay on the phone when you sign back in.")
             }
         }
     }
@@ -942,7 +966,7 @@ struct SyncProgressRow: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 8) {
                 ProgressView().controlSize(.small)
-                Text("Sincronizando · \(sync.phase)")
+                Text("Syncing · \(sync.phase)")
                     .font(.footnote.weight(.medium))
                     .foregroundStyle(.secondary)
                     .lineLimit(1)
@@ -967,10 +991,10 @@ struct AutoDownloadsView: View {
             Section {
                 HStack(spacing: 12) {
                     Button { player.play(tracks) } label: {
-                        Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                        Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                     }
                     Button { player.play(tracks, shuffle: true) } label: {
-                        Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                        Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                     }
                 }
                 .font(.body.weight(.semibold))
@@ -979,7 +1003,7 @@ struct AutoDownloadsView: View {
                 .disabled(tracks.isEmpty)
                 .listRowSeparator(.hidden)
             } footer: {
-                Text(autoDownloads.lastSummary ?? "Se actualiza sola según lo que escuchas. Desliza a la izquierda para conservar una canción para siempre.")
+                Text(autoDownloads.lastSummary ?? "Updates based on what you play. Swipe left to pin a song forever.")
             }
 
             Section {
@@ -989,10 +1013,10 @@ struct AutoDownloadsView: View {
                         .trackContextMenu(t)
                         .swipeActions(edge: .trailing) {
                             Button(role: .destructive) { autoDownloads.dismiss(t.id) } label: {
-                                Label("Eliminar", systemImage: "trash")
+                                Label("Delete", systemImage: "trash")
                             }
                             Button { downloads.keep([t.id]) } label: {
-                                Label("Conservar", systemImage: "pin.fill")
+                                Label("Pin", systemImage: "pin.fill")
                             }
                             .tint(.indigo)
                         }
@@ -1000,7 +1024,7 @@ struct AutoDownloadsView: View {
             }
         }
         .listStyle(.insetGrouped)
-        .navigationTitle("Lo que más escuchas")
+        .navigationTitle("Most played")
         .navigationBarTitleDisplayMode(.inline)
     }
 }

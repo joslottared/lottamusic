@@ -26,33 +26,33 @@ struct TrackInfoSheet: View {
                 }
                 fileSection
             }
-            .navigationTitle("Info de la canción")
+            .navigationTitle("Song info")
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
             .task { await loadFile() }
         }
     }
 
     @ViewBuilder private var fileSection: some View {
-        Section("Archivo") {
+        Section("File") {
             if let f = file {
-                if let c = f.codec ?? f.container { LabeledContent("Formato", value: Self.format(c)) }
-                if let b = f.bitrate, b > 0 { LabeledContent("Calidad", value: "\(b / 1000) kbps") }
+                if let c = f.codec ?? f.container { LabeledContent("Format", value: Self.format(c)) }
+                if let b = f.bitrate, b > 0 { LabeledContent("Quality", value: "\(b / 1000) kbps") }
                 if let sr = f.sampleRate {
-                    LabeledContent("Muestreo", value: [String(format: "%.1f kHz", Double(sr) / 1000), f.bitDepth.map { "\($0) bits" }].compactMap { $0 }.joined(separator: " · "))
+                    LabeledContent("Sample rate", value: [String(format: "%.1f kHz", Double(sr) / 1000), f.bitDepth.map { "\($0) bits" }].compactMap { $0 }.joined(separator: " · "))
                 }
-                if let ch = f.channels { LabeledContent("Canales", value: ch == 1 ? "Mono" : ch == 2 ? "Estéreo" : "\(ch)") }
-                if let size = f.size, size > 0 { LabeledContent("Tamaño en el servidor", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+                if let ch = f.channels { LabeledContent("Channels", value: ch == 1 ? "Mono" : ch == 2 ? "Stereo" : "\(ch)") }
+                if let size = f.size, size > 0 { LabeledContent("Server size", value: ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
             } else if let l = localInfo {
-                LabeledContent("Formato", value: l.format)
-                if let sr = l.sampleRate { LabeledContent("Muestreo", value: String(format: "%.1f kHz", sr / 1000)) }
-                if let ch = l.channels { LabeledContent("Canales", value: ch == 1 ? "Mono" : "Estéreo") }
+                LabeledContent("Format", value: l.format)
+                if let sr = l.sampleRate { LabeledContent("Sample rate", value: String(format: "%.1f kHz", sr / 1000)) }
+                if let ch = l.channels { LabeledContent("Channels", value: ch == 1 ? "Mono" : "Stereo") }
             }
-            if let d = track.duration { LabeledContent("Duración", value: formatTime(d)) }
+            if let d = track.duration { LabeledContent("Duration", value: formatTime(d)) }
             if let bytes = downloads.bytes(of: track.id) {
-                LabeledContent("Descargada", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
-            } else { LabeledContent("Descargada", value: "No") }
-            if let g = track.normalizationGain { LabeledContent("Ajuste de volumen", value: String(format: "%+.1f dB", g)) }
+                LabeledContent("Downloaded", value: ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file))
+            } else { LabeledContent("Downloaded", value: "No") }
+            if let g = track.normalizationGain { LabeledContent("Volume adjustment", value: String(format: "%+.1f dB", g)) }
         }
     }
 

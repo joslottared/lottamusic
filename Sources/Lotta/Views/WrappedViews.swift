@@ -12,17 +12,17 @@ struct WrappedListView: View {
         NavigationStack {
             List {
                 if !available.years.isEmpty {
-                    Section("Tu año") {
+                    Section("Your year") {
                         ForEach(available.years) { WrappedRow(period: $0) { open = $0 } }
                     }
                 }
                 if !available.weeks.isEmpty {
-                    Section("Cada semana") {
+                    Section("Weekly") {
                         ForEach(available.weeks) { WrappedRow(period: $0) { open = $0 } }
                     }
                 }
                 if !available.months.isEmpty {
-                    Section("Cada mes") {
+                    Section("Monthly") {
                         ForEach(available.months) { WrappedRow(period: $0) { open = $0 } }
                     }
                 }
@@ -30,12 +30,12 @@ struct WrappedListView: View {
             .overlay {
                 if available.months.isEmpty && available.weeks.isEmpty {
                     ContentUnavailableView(
-                        "Tu Wrapped se está armando", systemImage: "sparkles",
-                        description: Text("Lotta cuenta cada canción que escuchas 30 segundos o más. Con unas cuantas, aquí aparece tu recap de la semana y del mes, y en diciembre, el de todo el año."))
+                        "Your Wrapped is building", systemImage: "sparkles",
+                        description: Text("Lotta counts every song you play for 30+ seconds. After a few, your weekly and monthly recaps appear here, and in December, your year in review."))
                 }
             }
             .safeAreaInset(edge: .bottom) {
-                Text("Tu historial se guarda solo en este iPhone.")
+                Text("Your history is stored only on this iPhone.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .padding(.bottom, 8)
@@ -43,7 +43,7 @@ struct WrappedListView: View {
             .navigationTitle("Wrapped")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .confirmationAction) { Button("Listo") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } }
             }
             .fullScreenCover(item: $open) { WrappedStoryView(period: $0) }
         }
@@ -63,10 +63,10 @@ private struct WrappedRow: View {
                     .frame(width: period.kind == .year ? 64 : 48, height: period.kind == .year ? 64 : 48)
                 VStack(alignment: .leading, spacing: 3) {
                     HStack(spacing: 6) {
-                        Text(period.kind == .year ? "Tu \(period.title)" : period.kind == .week ? "Semana · \(period.title)" : period.title)
+                        Text(period.kind == .year ? "Your \(period.title)" : period.kind == .week ? "Week · \(period.title)" : period.title)
                             .font(period.kind == .year ? .title3.bold() : .body.weight(.semibold))
                         if !period.isComplete {
-                            Text("En curso")
+                            Text("In progress")
                                 .font(.caption2.weight(.semibold))
                                 .padding(.horizontal, 6).padding(.vertical, 2)
                                 .background(.tint.opacity(0.15), in: Capsule())
@@ -127,10 +127,10 @@ struct WrappedBanner: View {
                     .background(LinearGradient(colors: [.lotta, .purple], startPoint: .topLeading, endPoint: .bottomTrailing),
                                 in: RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("\(p.heading) en Lotta")
+                    Text("\(p.heading) in Lotta")
                         .font(.subheadline.weight(.semibold))
-                    Text(p.kind == .year && !p.isComplete ? "Lo que más escuchaste este año"
-                         : p.kind == .week ? "Del \(p.rangeText()) · ya está tu recap" : "Ya está listo tu resumen")
+                    Text(p.kind == .year && !p.isComplete ? "What you played most this year"
+                         : p.kind == .week ? "\(p.rangeText()) · your recap is ready" : "Your summary is ready")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -140,7 +140,7 @@ struct WrappedBanner: View {
                         .frame(width: 28, height: 28)
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel("Ocultar")
+                .accessibilityLabel("Hide")
             }
             .padding(10)
             .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -213,8 +213,8 @@ struct WrappedStoryView: View {
                 .tabViewStyle(.page(indexDisplayMode: .never))
                 .ignoresSafeArea(edges: .bottom)
             } else {
-                ContentUnavailableView("Sin datos suficientes", systemImage: "sparkles",
-                                       description: Text("Escucha un poco más y vuelve."))
+                ContentUnavailableView("Not enough data", systemImage: "sparkles",
+                                       description: Text("Listen a bit more and come back."))
                     .foregroundStyle(.white)
             }
 
@@ -222,7 +222,7 @@ struct WrappedStoryView: View {
                 progressBar
                 HStack {
                     Text(period.kind == .year ? "Lotta Wrapped \(period.year)"
-                         : period.kind == .week ? "Tu semana · \(period.title)" : "Lotta Wrapped · \(period.title)")
+                         : period.kind == .week ? "Your week · \(period.title)" : "Lotta Wrapped · \(period.title)")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.white.opacity(0.8))
                     Spacer()
@@ -233,7 +233,7 @@ struct WrappedStoryView: View {
                             .frame(width: 36, height: 36)
                             .background(.white.opacity(0.15), in: Circle())
                     }
-                    .accessibilityLabel("Cerrar")
+                    .accessibilityLabel("Close")
                 }
             }
             .padding(.horizontal, 16)
@@ -303,19 +303,19 @@ struct WrappedStoryView: View {
             VStack(alignment: .leading, spacing: 18) {
                 Spacer()
                 Image(systemName: "sparkles").font(.system(size: 54)).reveal(active)
-                Text("\(period.heading)\nen Lotta")
+                Text("\(period.heading)\nin Lotta")
                     .font(.system(size: 52, weight: .heavy, design: .rounded))
                     .reveal(active, delay: 0.15)
                 Text(period.kind == .week
-                     ? "Del \(period.rangeText()). \(period.isComplete ? "Esto fue lo que sonó." : "Va en curso.") Desliza."
-                     : period.isComplete ? "Esto fue lo que sonó. Desliza para verlo."
-                                         : "Va en curso, pero ya hay mucho que contar. Desliza.")
+                     ? "\(period.rangeText()). \(period.isComplete ? "This is what played." : "In progress.") Swipe."
+                     : period.isComplete ? "This is what played. Swipe to see."
+                                         : "In progress, but there's plenty to tell. Swipe.")
                     .font(.title3)
                     .foregroundStyle(.white.opacity(0.8))
                     .reveal(active, delay: 0.3)
                 Spacer()
                 Button(action: next) {
-                    Label("Empezar", systemImage: "arrow.right")
+                    Label("Start", systemImage: "arrow.right")
                         .font(.headline)
                         .padding(.horizontal, 22).padding(.vertical, 12)
                         .background(.white, in: Capsule())
@@ -328,14 +328,14 @@ struct WrappedStoryView: View {
         case .minutes:
             VStack(alignment: .leading, spacing: 14) {
                 Spacer()
-                Text("Escuchaste").font(.title2.weight(.semibold)).reveal(active)
+                Text("You listened").font(.title2.weight(.semibold)).reveal(active)
                 Text(st.minutes.formatted())
                     .font(.system(size: 88, weight: .heavy, design: .rounded))
                     .minimumScaleFactor(0.5)
                     .lineLimit(1)
                     .contentTransition(.numericText())
                     .reveal(active, delay: 0.15)
-                Text("minutos de música").font(.title2.weight(.semibold)).reveal(active, delay: 0.2)
+                Text("minutes of music").font(.title2.weight(.semibold)).reveal(active, delay: 0.2)
                 if let c = st.comparison {
                     Text(c)
                         .font(.headline)
@@ -344,9 +344,9 @@ struct WrappedStoryView: View {
                         .reveal(active, delay: 0.35)
                 }
                 Spacer()
-                statLine("\(st.plays.formatted()) reproducciones", "play.fill").reveal(active, delay: 0.45)
-                statLine("\(st.distinctTracks.formatted()) canciones distintas", "music.note").reveal(active, delay: 0.5)
-                statLine("\(st.distinctArtists.formatted()) artistas", "music.mic").reveal(active, delay: 0.55)
+                statLine("\(st.plays.formatted()) plays", "play.fill").reveal(active, delay: 0.45)
+                statLine("\(st.distinctTracks.formatted()) unique songs", "music.note").reveal(active, delay: 0.5)
+                statLine("\(st.distinctArtists.formatted()) artists", "music.mic").reveal(active, delay: 0.55)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
 
@@ -354,7 +354,7 @@ struct WrappedStoryView: View {
             if let a = st.topArtist {
                 VStack(spacing: 22) {
                     Spacer()
-                    Text("Tu artista #1").font(.title2.weight(.semibold)).reveal(active)
+                    Text("Your #1 artist").font(.title2.weight(.semibold)).reveal(active)
                     ArtworkView(itemId: artistId(a), size: ArtworkSize.large)
                         .frame(width: 240, height: 240)
                         .clipShape(Circle())
@@ -365,12 +365,12 @@ struct WrappedStoryView: View {
                         .multilineTextAlignment(.center)
                         .minimumScaleFactor(0.6)
                         .reveal(active, delay: 0.3)
-                    Text("\(Int(a.seconds / 60).formatted()) minutos · \(a.plays) reproducciones")
+                    Text("\(Int(a.seconds / 60).formatted()) minutes · \(a.plays) plays")
                         .font(.headline)
                         .foregroundStyle(.white.opacity(0.8))
                         .reveal(active, delay: 0.4)
                     if st.minutes > 0 {
-                        Text("El \(Int(a.seconds / 60 / Double(st.minutes) * 100)) % de todo lo que escuchaste")
+                        Text("\(Int(a.seconds / 60 / Double(st.minutes) * 100))% of everything you played")
                             .font(.subheadline)
                             .foregroundStyle(.white.opacity(0.7))
                             .reveal(active, delay: 0.5)
@@ -380,7 +380,7 @@ struct WrappedStoryView: View {
             }
 
         case .artists:
-            ranking("Tus artistas", st.topArtists.prefix(5).map {
+            ranking("Your artists", st.topArtists.prefix(5).map {
                 RankRow(id: $0.id, title: $0.name, subtitle: "\(Int($0.seconds / 60).formatted()) min",
                         artworkId: artistId($0), round: true)
             }, active: active)
@@ -389,7 +389,7 @@ struct WrappedStoryView: View {
             if let t = st.topTrack {
                 VStack(spacing: 20) {
                     Spacer()
-                    Text("Tu canción #1").font(.title2.weight(.semibold)).reveal(active)
+                    Text("Your #1 song").font(.title2.weight(.semibold)).reveal(active)
                     ArtworkView(itemId: t.item.artworkItemId, size: ArtworkSize.large, cornerRadius: 14)
                         .frame(width: 250, height: 250)
                         .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
@@ -402,13 +402,13 @@ struct WrappedStoryView: View {
                         Text(t.item.trackArtist).font(.title3).foregroundStyle(.white.opacity(0.8))
                     }
                     .reveal(active, delay: 0.3)
-                    Text("La pusiste \(t.plays) \(t.plays == 1 ? "vez" : "veces")")
+                    Text("You played it \(t.plays) \(t.plays == 1 ? "time" : "times")")
                         .font(.headline)
                         .padding(.horizontal, 12).padding(.vertical, 6)
                         .background(.white.opacity(0.15), in: Capsule())
                         .reveal(active, delay: 0.4)
                     Button { player.play([t.item]) } label: {
-                        Label("Escuchar", systemImage: "play.fill")
+                        Label("Play", systemImage: "play.fill")
                             .font(.headline)
                             .padding(.horizontal, 22).padding(.vertical, 12)
                             .background(.white, in: Capsule())
@@ -420,8 +420,8 @@ struct WrappedStoryView: View {
             }
 
         case .songs:
-            ranking("Tus canciones", st.topTracks.prefix(5).map {
-                RankRow(id: $0.id, title: $0.item.title, subtitle: "\($0.item.trackArtist) · \($0.plays) veces",
+            ranking("Your songs", st.topTracks.prefix(5).map {
+                RankRow(id: $0.id, title: $0.item.title, subtitle: "\($0.item.trackArtist) · \($0.plays) plays",
                         artworkId: $0.item.artworkItemId, round: false)
             }, active: active)
 
@@ -429,7 +429,7 @@ struct WrappedStoryView: View {
             if let a = st.topAlbum {
                 VStack(spacing: 20) {
                     Spacer()
-                    Text("El álbum que más sonó").font(.title2.weight(.semibold)).reveal(active)
+                    Text("Your most played album").font(.title2.weight(.semibold)).reveal(active)
                     ArtworkView(itemId: a.id, size: ArtworkSize.large, cornerRadius: 14)
                         .frame(width: 250, height: 250)
                         .shadow(color: .black.opacity(0.4), radius: 24, y: 12)
@@ -442,7 +442,7 @@ struct WrappedStoryView: View {
                         Text(a.artist).font(.title3).foregroundStyle(.white.opacity(0.8))
                     }
                     .reveal(active, delay: 0.3)
-                    Text("\(a.plays) canciones reproducidas · \(Int(a.seconds / 60)) min")
+                    Text("\(a.plays) songs played · \(Int(a.seconds / 60)) min")
                         .font(.headline)
                         .foregroundStyle(.white.opacity(0.8))
                         .reveal(active, delay: 0.4)
@@ -454,8 +454,8 @@ struct WrappedStoryView: View {
             if let o = st.obsession {
                 VStack(alignment: .leading, spacing: 18) {
                     Spacer()
-                    Text("Tu obsesión").font(.title2.weight(.semibold)).reveal(active)
-                    Text(o.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "es_MX"))))
+                    Text("Your obsession").font(.title2.weight(.semibold)).reveal(active)
+                    Text(o.date.formatted(.dateTime.day().month(.wide)))
                         .font(.system(size: 44, weight: .heavy, design: .rounded))
                         .reveal(active, delay: 0.15)
                     HStack(spacing: 14) {
@@ -466,7 +466,7 @@ struct WrappedStoryView: View {
                         }
                     }
                     .reveal(active, delay: 0.3)
-                    Text("Ese día la pusiste \(o.plays) veces. Sin juzgar.")
+                    Text("That day you played it \(o.plays) times. No judgment.")
                         .font(.title3)
                         .foregroundStyle(.white.opacity(0.85))
                         .reveal(active, delay: 0.4)
@@ -479,22 +479,22 @@ struct WrappedStoryView: View {
             let p = st.personality
             VStack(alignment: .leading, spacing: 16) {
                 Spacer()
-                Text("Tu forma de escuchar").font(.title2.weight(.semibold)).reveal(active)
+                Text("How you listen").font(.title2.weight(.semibold)).reveal(active)
                 Text(p.title)
                     .font(.system(size: 48, weight: .heavy, design: .rounded))
                     .reveal(active, delay: 0.15)
                 Text(p.detail).font(.title3).foregroundStyle(.white.opacity(0.85)).reveal(active, delay: 0.25)
                 Spacer()
                 VStack(alignment: .leading, spacing: 12) {
-                    statLine("Tu día: los \(WrappedStats.weekdayName(st.peakWeekday))", "calendar")
+                    statLine("Your day: \(WrappedStats.weekdayName(st.peakWeekday))s", "calendar")
                     if let d = st.topDay {
-                        statLine("Récord: \(d.minutes) min el \(d.date.formatted(.dateTime.day().month(.wide).locale(Locale(identifier: "es_MX"))))", "flame.fill")
+                        statLine("Record: \(d.minutes) min on \(d.date.formatted(.dateTime.day().month(.wide)))", "flame.fill")
                     }
                     if st.longestStreak > 1 {
-                        statLine("\(st.longestStreak) días seguidos con música", "bolt.fill")
+                        statLine("\(st.longestStreak) days in a row with music", "bolt.fill")
                     }
                     if !st.newArtists.isEmpty, st.newArtists.count < st.distinctArtists {
-                        statLine("\(st.newArtists.count) artistas nuevos para ti, como \(st.newArtists[0])", "star.fill")
+                        statLine("\(st.newArtists.count) new artists for you, like \(st.newArtists[0])", "star.fill")
                     }
                 }
                 .reveal(active, delay: 0.4)
@@ -506,8 +506,8 @@ struct WrappedStoryView: View {
             let best = st.minutesByMonth.indices.max { st.minutesByMonth[$0] < st.minutesByMonth[$1] } ?? 0
             VStack(alignment: .leading, spacing: 16) {
                 Spacer()
-                Text("Mes a mes").font(.title2.weight(.semibold)).reveal(active)
-                Text("\(WrappedPeriod.monthName(best + 1).capitalized) fue tu mes")
+                Text("Month by month").font(.title2.weight(.semibold)).reveal(active)
+                Text("\(WrappedPeriod.monthName(best + 1).capitalized) was your month")
                     .font(.system(size: 40, weight: .heavy, design: .rounded))
                     .reveal(active, delay: 0.15)
                 HStack(alignment: .bottom, spacing: 6) {
@@ -525,7 +525,7 @@ struct WrappedStoryView: View {
                     }
                 }
                 .frame(height: 250, alignment: .bottom)
-                Text("\(st.minutesByMonth[best].formatted()) minutos en \(WrappedPeriod.monthName(best + 1))")
+                Text("\(st.minutesByMonth[best].formatted()) minutes in \(WrappedPeriod.monthName(best + 1))")
                     .font(.headline)
                     .foregroundStyle(.white.opacity(0.8))
                     .reveal(active, delay: 0.5)
@@ -554,25 +554,25 @@ struct WrappedStoryView: View {
             HStack(spacing: 10) {
                 if let shareImage {
                     ShareLink(item: Image(uiImage: shareImage),
-                              preview: SharePreview("Mi Wrapped en Lotta", image: Image(uiImage: shareImage))) {
-                        actionLabel("Compartir", "square.and.arrow.up")
+                              preview: SharePreview("My Wrapped in Lotta", image: Image(uiImage: shareImage))) {
+                        actionLabel("Share", "square.and.arrow.up")
                     }
                     Button {
                         Task {
                             let ok = await PhotoSaver.save(shareImage)
-                            await showToast(ok ? "Guardada en Fotos" : "Permite el acceso a Fotos en Ajustes")
+                            await showToast(ok ? "Saved to Photos" : "Allow Photos access in Settings")
                         }
-                    } label: { actionLabel("Guardar", "arrow.down.to.line") }
+                    } label: { actionLabel("Save", "arrow.down.to.line") }
                 }
             }
             HStack(spacing: 10) {
                 Button {
                     player.play(st.topTracks.map(\.item))
                     dismiss()
-                } label: { actionLabel("Reproducir", "play.fill") }
+                } label: { actionLabel("Play", "play.fill") }
                 Button {
                     Task { await createPlaylist(st) }
-                } label: { actionLabel("Crear playlist", "text.badge.plus") }
+                } label: { actionLabel("Create playlist", "text.badge.plus") }
             }
         }
         .buttonStyle(.plain)
@@ -580,15 +580,15 @@ struct WrappedStoryView: View {
 
     private func createPlaylist(_ st: WrappedStats) async {
         let name = switch period.kind {
-        case .year: "Lo más escuchado \(period.year)"
-        case .month: "Lo más escuchado · \(period.title)"
-        case .week: "Tu semana · \(period.title)"
+        case .year: "Most played \(period.year)"
+        case .month: "Most played · \(period.title)"
+        case .week: "Your week · \(period.title)"
         }
         do {
             try await library.createPlaylist(name: name, with: Array(st.topTracks.prefix(50).map(\.item)))
-            await showToast("Playlist “\(name)” creada")
+            await showToast("Playlist “\(name)” created")
         } catch {
-            await showToast("Necesitas conexión con tu servidor")
+            await showToast("Need connection to your server")
         }
     }
 
@@ -703,8 +703,8 @@ private struct WrappedCard: View {
         VStack(alignment: .leading, spacing: 16) {
             HStack {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text(stats.period.kind == .year ? "Mi \(stats.period.year)"
-                         : stats.period.kind == .week ? "Mi semana" : "Mi \(stats.period.name) \(stats.period.year)")
+                    Text(stats.period.kind == .year ? "My \(stats.period.year)"
+                         : stats.period.kind == .week ? "My week" : "My \(stats.period.name) \(stats.period.year)")
                         .font(.system(size: 26, weight: .heavy, design: .rounded))
                     if stats.period.kind == .week {
                         Text(stats.period.rangeText(short: true)).font(.system(size: 13, weight: .semibold)).opacity(0.8)
@@ -729,7 +729,7 @@ private struct WrappedCard: View {
                 .overlay(alignment: .bottomLeading) {
                     if let a = stats.topArtist {
                         VStack(alignment: .leading, spacing: 0) {
-                            Text("ARTISTA #1").font(.system(size: 10, weight: .heavy)).opacity(0.85)
+                            Text("ARTIST #1").font(.system(size: 10, weight: .heavy)).opacity(0.85)
                             Text(a.name).font(.system(size: 22, weight: .heavy, design: .rounded)).lineLimit(1)
                         }
                         .padding(12)
@@ -740,8 +740,8 @@ private struct WrappedCard: View {
                 }
 
             HStack(alignment: .top, spacing: 14) {
-                column("Top artistas", stats.topArtists.prefix(5).map(\.name))
-                column("Top canciones", stats.topTracks.prefix(5).map(\.item.title))
+                column("Top artists", stats.topArtists.prefix(5).map(\.name))
+                column("Top songs", stats.topTracks.prefix(5).map(\.item.title))
             }
 
             HStack(spacing: 6) {
@@ -761,12 +761,12 @@ private struct WrappedCard: View {
 
             HStack(alignment: .lastTextBaseline) {
                 VStack(alignment: .leading, spacing: 0) {
-                    Text("MINUTOS").font(.system(size: 10, weight: .heavy)).opacity(0.8)
+                    Text("MINUTES").font(.system(size: 10, weight: .heavy)).opacity(0.8)
                     Text(stats.minutes.formatted()).font(.system(size: 34, weight: .heavy, design: .rounded))
                 }
                 Spacer()
                 VStack(alignment: .trailing, spacing: 0) {
-                    Text("CANCIONES").font(.system(size: 10, weight: .heavy)).opacity(0.8)
+                    Text("SONGS").font(.system(size: 10, weight: .heavy)).opacity(0.8)
                     Text(stats.distinctTracks.formatted()).font(.system(size: 34, weight: .heavy, design: .rounded))
                 }
             }

@@ -165,40 +165,40 @@ struct TrackContextMenu: ViewModifier {
         content.contextMenu {
             FavoriteButton(item: track)
             Button { showInfo = true } label: {
-                Label("Info de la canción", systemImage: "info.circle")
+                Label("Track info", systemImage: "info.circle")
             }
             Button { Task { await Mixes.play(from: track) } } label: {
-                Label("Mix a partir de esta", systemImage: "dot.radiowaves.left.and.right")
+                Label("Mix from this", systemImage: "dot.radiowaves.left.and.right")
             }
             Divider()
             Button { player.playNext(track) } label: {
-                Label("Reproducir a continuación", systemImage: "text.insert")
+                Label("Play next", systemImage: "text.insert")
             }
             Button { player.addToQueue(track) } label: {
-                Label("Añadir a la cola", systemImage: "text.append")
+                Label("Add to queue", systemImage: "text.append")
             }
             Button { addToPlaylist = true } label: {
-                Label("Añadir a playlist…", systemImage: "music.note.list")
+                Label("Add to playlist…", systemImage: "music.note.list")
             }
             Divider()
             if downloads.isDownloaded(track.id) {
                 Button(role: .destructive) { downloads.delete([track.id]) } label: {
-                    Label("Eliminar descarga", systemImage: "trash")
+                    Label("Delete download", systemImage: "trash")
                 }
             } else if downloads.pending[track.id] == nil {
                 Button { downloads.download([track]) } label: {
-                    Label("Descargar", systemImage: "arrow.down.circle")
+                    Label("Download", systemImage: "arrow.down.circle")
                 }
             }
         }
         // Swipe right: full swipe plays next; the second button appends to the queue.
         .swipeActions(edge: .leading, allowsFullSwipe: true) {
             Button { player.playNext(track) } label: {
-                Label("Siguiente", systemImage: "text.insert")
+                Label("Next", systemImage: "text.insert")
             }
             .tint(.indigo)
             Button { player.addToQueue(track) } label: {
-                Label("A la cola", systemImage: "text.append")
+                Label("Queue", systemImage: "text.append")
             }
             .tint(.orange)
         }
@@ -225,7 +225,7 @@ extension View {
     }
 }
 
-/// ♥ / Ya no me gusta, for menus.
+/// ♥ / Unlike, for menus.
 struct FavoriteButton: View {
     let item: BaseItem
     @EnvironmentObject private var favorites: FavoritesStore
@@ -233,7 +233,7 @@ struct FavoriteButton: View {
     var body: some View {
         let on = favorites.isFavorite(item.id)
         Button { favorites.toggle(item) } label: {
-            Label(on ? "Ya no me gusta" : "Me gusta", systemImage: on ? "heart.slash" : "heart")
+            Label(on ? "Unlike" : "Like", systemImage: on ? "heart.slash" : "heart")
         }
     }
 }
@@ -250,7 +250,7 @@ struct FavoriteToolbarButton: View {
                 .contentTransition(.symbolEffect(.replace))
         }
         .sensoryFeedback(.selection, trigger: on)
-        .accessibilityLabel(on ? "Ya no me gusta" : "Me gusta")
+        .accessibilityLabel(on ? "Unlike" : "Like")
     }
 }
 

@@ -50,10 +50,10 @@ struct LyricsView: View {
         } else {
             VStack(spacing: 10) {
                 Image(systemName: "quote.bubble").font(.largeTitle)
-                Text("Esta canción no tiene letra").font(.headline)
+                Text("This song has no lyrics").font(.headline)
                 Text(AppSettings.lrclibEnabled
-                     ? "No se encontró en tu servidor ni en las bases de letras. Puedes agregar un archivo .lrc con el mismo nombre que la canción en Jellyfin."
-                     : "Agrega un archivo .lrc con el mismo nombre que la canción en tu servidor Jellyfin, o activa LRCLIB en Ajustes.")
+                     ? "Not found on your server or in lyrics databases. You can add an .lrc file with the same name as the song in Jellyfin."
+                     : "Add an .lrc file with the same name as the song on your Jellyfin server, or enable LRCLIB in Settings.")
                     .font(.footnote)
                     .multilineTextAlignment(.center)
                     .opacity(0.6)
@@ -78,7 +78,7 @@ struct LyricsView: View {
                             .id(line.id)
                     }
                     if let source = lyrics.source, !selecting {
-                        Text("Letra: \(source)")
+                        Text("Lyrics: \(source)")
                             .font(.caption.weight(.medium))
                             .opacity(0.5)
                             .padding(.top, 8)
@@ -132,7 +132,7 @@ struct LyricsView: View {
                             .background(.white.opacity(showAnnotations ? 0.35 : 0.15), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(showAnnotations ? "Ocultar anotaciones de Genius" : "Ver anotaciones de Genius")
+                    .accessibilityLabel(showAnnotations ? "Hide Genius annotations" : "View Genius annotations")
                 }
                 if LyricsTranslation.isAvailable && !selecting {
                     Button {
@@ -150,7 +150,7 @@ struct LyricsView: View {
                         .background(.white.opacity(translate ? 0.35 : 0.15), in: Circle())
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(translate ? "Ocultar traducción" : "Traducir letra")
+                    .accessibilityLabel(translate ? "Hide translation" : "Translate lyrics")
                 }
                 // Enters selection mode; tapping again leaves it.
                 Button {
@@ -165,7 +165,7 @@ struct LyricsView: View {
                         .background(.white.opacity(selecting ? 0.35 : 0.15), in: Circle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(selecting ? "Salir de la selección" : "Seleccionar letra para compartir")
+                .accessibilityLabel(selecting ? "Exit selection" : "Select lyrics to share")
               }
             }
             .safeAreaInset(edge: .bottom) {
@@ -302,7 +302,7 @@ struct LyricsView: View {
             onShare(selection)
             withAnimation { selecting = false; selected = nil }
         } label: {
-            Label("Compartir", systemImage: "square.and.arrow.up")
+            Label("Share", systemImage: "square.and.arrow.up")
                 .font(.headline)
                 .padding(.horizontal, 26)
                 .padding(.vertical, 13)
@@ -500,10 +500,10 @@ enum CardStyle: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .color: "Color"
-        case .artwork: "Portada"
-        case .cover: "Álbum"
-        case .light: "Claro"
-        case .photo: "Foto"
+        case .artwork: "Artwork"
+        case .cover: "Album"
+        case .light: "Light"
+        case .photo: "Photo"
         case .video: "Video"
         }
     }
@@ -520,8 +520,8 @@ enum CardTranslation: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .original: "Original"
-        case .both: "Ambas"
-        case .translated: "Solo traducción"
+        case .both: "Both"
+        case .translated: "Translation only"
         }
     }
 }
@@ -880,7 +880,7 @@ struct LyricsShareView: View {
                         render()
                     }
 
-                Picker("Estilo", selection: $style) {
+                Picker("Style", selection: $style) {
                     ForEach(CardStyle.allCases) { Text($0.label).tag($0) }
                 }
                 .pickerStyle(.segmented)
@@ -891,8 +891,8 @@ struct LyricsShareView: View {
                             VideoTrimmer(url: videoURL, videoLength: videoLength, clipLength: clipLength,
                                          start: $videoStart) { committedStart = videoStart }
                         } else {
-                            Text(videoURL == nil ? "Video o Live Photo · si el video es largo, eliges qué parte usar"
-                                                 : "Pellizca para cambiar el tamaño · arrastra para moverla")
+                            Text(videoURL == nil ? "Video or Live Photo · if the video is long, you choose which part to use"
+                                                 : "Pinch to resize · drag to move")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -900,7 +900,7 @@ struct LyricsShareView: View {
                             if loadingMedia {
                                 ProgressView()
                             } else {
-                                Label(videoURL == nil ? "Elegir video o Live Photo" : "Cambiar video",
+                                Label(videoURL == nil ? "Choose video or Live Photo" : "Change video",
                                       systemImage: "video")
                                     .font(.subheadline.weight(.medium))
                             }
@@ -908,18 +908,18 @@ struct LyricsShareView: View {
                         .disabled(loadingMedia)
                     }
                 } else if style == .cover {
-                    Text("Pellizca para cambiar el tamaño · arrastra para moverla")
+                    Text("Pinch to resize · drag to move")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 } else if style == .photo {
                     VStack(spacing: 6) {
                         if photo != nil {
-                            Text("Pellizca para cambiar el tamaño · arrastra para moverla")
+                            Text("Pinch to resize · drag to move")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
                         Button { openPicker(video: false) } label: {
-                            Label(photo == nil ? "Elegir foto de la galería" : "Cambiar foto",
+                            Label(photo == nil ? "Choose photo from gallery" : "Change photo",
                                   systemImage: "photo.on.rectangle")
                                 .font(.subheadline.weight(.medium))
                         }
@@ -927,7 +927,7 @@ struct LyricsShareView: View {
                 }
 
                 if selection.translations != nil {
-                    Picker("Traducción", selection: $translationMode) {
+                    Picker("Translation", selection: $translationMode) {
                         ForEach(CardTranslation.allCases) { Text($0.label).tag($0) }
                     }
                     .pickerStyle(.segmented)
@@ -943,14 +943,14 @@ struct LyricsShareView: View {
                     if let rendered {
                         ShareLink(item: Image(uiImage: rendered),
                                   preview: SharePreview(item.title, image: Image(uiImage: rendered))) {
-                            Label("Compartir", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                            Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
                         }
                         .buttonStyle(.borderedProminent)
                     }
                     Button {
                         Task { await save() }
                     } label: {
-                        Label("Guardar en Fotos", systemImage: "photo.badge.arrow.down").frame(maxWidth: .infinity)
+                        Label("Save to Photos", systemImage: "photo.badge.arrow.down").frame(maxWidth: .infinity)
                     }
                     .buttonStyle(.bordered)
                     .disabled(rendered == nil)
@@ -970,10 +970,10 @@ struct LyricsShareView: View {
                         .transition(.move(edge: .bottom).combined(with: .opacity))
                 }
             }
-            .navigationTitle("Compartir letra")
+            .navigationTitle("Share Lyrics")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cerrar") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Close") { dismiss() } }
             }
             .task {
                 artwork = await ArtworkCache.shared.image(for: item.artworkItemId, size: ArtworkSize.large)
@@ -1048,7 +1048,7 @@ struct LyricsShareView: View {
     private var animationToggle: some View {
         VStack(spacing: 4) {
             Toggle(isOn: $animated) {
-                Label("Letra animada", systemImage: "text.line.first.and.arrowtriangle.forward")
+                Label("Animated lyrics", systemImage: "text.line.first.and.arrowtriangle.forward")
                     .font(.subheadline.weight(.medium))
             }
             .disabled(!selection.canAnimate)
@@ -1058,14 +1058,14 @@ struct LyricsShareView: View {
             }
             if animated {
                 Toggle(isOn: $withSong) {
-                    Label("Con el audio de la canción", systemImage: "music.note")
+                    Label("With song audio", systemImage: "music.note")
                         .font(.subheadline.weight(.medium))
                 }
             }
             let seconds = Int((selection.duration ?? 0).rounded(.up))
             Text(selection.canAnimate
-                 ? "Una línea a la vez, al ritmo de la canción · video de \(seconds) s"
-                 : "El fragmento dura \(seconds) s. Selecciona menos líneas (máximo \(Int(LyricsSelection.maxVideoDuration)) s).")
+                 ? "One line at a time, in time with the song · \(seconds) s video"
+                 : "The clip is \(seconds) s. Select fewer lines (max \(Int(LyricsSelection.maxVideoDuration)) s).")
                 .font(.caption)
                 .foregroundStyle(selection.canAnimate ? Color.secondary : Color.red)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -1090,17 +1090,17 @@ struct LyricsShareView: View {
             Button {
                 exportTask = Task { if let url = await exportVideo() { shareFile = ShareableFile(url: url) } }
             } label: {
-                Label("Compartir", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
+                Label("Share", systemImage: "square.and.arrow.up").frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             Button {
                 exportTask = Task {
                     guard let url = await exportVideo() else { return }
                     let ok = await PhotoSaver.saveVideo(url)
-                    await showToast(ok ? "Video guardado en Fotos" : "Permite el acceso a Fotos en Ajustes")
+                    await showToast(ok ? "Video saved to Photos" : "Allow Photos access in Settings")
                 }
             } label: {
-                Label("Guardar en Fotos", systemImage: "photo.badge.arrow.down").frame(maxWidth: .infinity)
+                Label("Save to Photos", systemImage: "photo.badge.arrow.down").frame(maxWidth: .infinity)
             }
             .buttonStyle(.bordered)
         }
@@ -1222,7 +1222,7 @@ struct LyricsShareView: View {
         if picked == nil { picked = await LivePhotoVideo.extract(from: pick) }
         guard let movieURL = picked else {
             if videoURL == nil { style = .color }
-            await showToast("No se pudo abrir el video")
+            await showToast("Could not open video")
             return
         }
         let movie = PickedMovie(url: movieURL)
@@ -1230,8 +1230,8 @@ struct LyricsShareView: View {
         guard seconds <= VideoCardExporter.maxSourceDuration else {
             try? FileManager.default.removeItem(at: movie.url)
             if videoURL == nil { style = .color }
-            await showToast(seconds.isFinite ? "Ese video es muy largo. Elige uno de máximo 5 min"
-                                             : "No se pudo leer el video")
+            await showToast(seconds.isFinite ? "That video is too long. Choose one up to 5 min"
+                                             : "Could not read video")
             return
         }
         if let old = videoURL { try? FileManager.default.removeItem(at: old) }
@@ -1270,16 +1270,16 @@ struct LyricsShareView: View {
                 var audio: (url: URL, start: Double)?
                 if withSong, let start = selection.start {
                     if song == nil {
-                        exportPhase = "Obteniendo la canción…"
+                        exportPhase = "Getting song…"
                         song = try? await SongAudio.file(for: item, downloads: downloads)
                     }
                     if let song { audio = (song.url, start) }
-                    else { await showToast("No se pudo obtener la canción; el video va sin audio") }
+                    else { await showToast("Could not get song; video will have no audio") }
                 }
-                exportPhase = "Creando video…"
+                exportPhase = "Creating video…"
                 url = try await CardVideoWriter.write(background: background, states: states,
                                                       timeline: timeline, audio: audio) { p in
-                    exportPhase = "Creando video… \(Int(p * 100))%"
+                    exportPhase = "Creating video… \(Int(p * 100))%"
                 }
             } else if let videoURL, videoLength < Self.shortClip,
                       let overlay = renderLayer(.overlay), let mask = renderLayer(.mask) {
@@ -1288,7 +1288,7 @@ struct LyricsShareView: View {
                 url = try await CardVideoWriter.write(
                     background: .video(videoURL, start: 0, mask: mask, blur: 34), states: [overlay],
                     timeline: LyricTimeline(offsets: [], duration: videoLength * Double(loops))) { p in
-                    exportPhase = "Creando video… \(Int(p * 100))%"
+                    exportPhase = "Creating video… \(Int(p * 100))%"
                 }
             } else if let videoURL, let overlay = renderLayer(.overlay), let mask = renderLayer(.mask) {
                 url = try await VideoCardExporter.export(video: videoURL, start: videoStart, length: clipLength,
@@ -1328,7 +1328,7 @@ struct LyricsShareView: View {
     private func save() async {
         guard let rendered else { return }
         let ok = await PhotoSaver.save(rendered)
-        await showToast(ok ? "Guardada en Fotos" : "Permite el acceso a Fotos en Ajustes")
+        await showToast(ok ? "Saved to Photos" : "Allow Photos access in Settings")
     }
 }
 

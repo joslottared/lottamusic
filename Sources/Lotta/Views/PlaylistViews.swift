@@ -3,9 +3,10 @@ import SwiftUI
 struct PlaylistList: View {
     let playlists: [BaseItem]
     @EnvironmentObject private var downloads: DownloadManager
+    @EnvironmentObject private var library: LibraryStore
 
     var body: some View {
-        LazyVStack(spacing: 0) {
+        List {
             ForEach(playlists) { p in
                 NavigationLink(value: p) {
                     HStack(spacing: 12) {
@@ -16,7 +17,7 @@ struct PlaylistList: View {
                                 if downloads.playlistInfo[p.id] != nil {
                                     Image(systemName: "arrow.down.circle.fill").font(.caption2)
                                 }
-                                Text(p.childCount.map { "\($0) canciones" } ?? "Playlist")
+                                Text(p.childCount.map { "\($0) songs" } ?? "Playlist")
                             }
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -28,10 +29,15 @@ struct PlaylistList: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                Divider().padding(.leading, 68)
+            }
+            .onMove { indices, newOffset in
+                Task {
+                    await library.reorderPlaylists(from: indices, to: newOffset)
+                }
             }
         }
-        .padding(.horizontal)
+        .listStyle(.plain)
+        .scrollContentBackground(.hidden)
     }
 }
 
@@ -56,7 +62,7 @@ struct PlaylistView: View {
             if loading && tracks.isEmpty {
                 HStack { Spacer(); ProgressView(); Spacer() }.listRowSeparator(.hidden)
             } else if tracks.isEmpty {
-                Text("Esta playlist está vacía. Añade canciones desde el menú de cualquier canción.")
+                Text("This playlist is empty. Add songs from any song's menu.")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
                     .listRowSeparator(.hidden)
@@ -69,7 +75,7 @@ struct PlaylistView: View {
                     .swipeActions(edge: .trailing) {
                         if network.isOnline && track.playlistItemId != nil {
                             Button(role: .destructive) { Task { await remove(track) } } label: {
-                                Label("Quitar", systemImage: "minus.circle")
+                                Label("Remove", systemImage: "minus.circle")
                             }
                         }
                     }
@@ -119,10 +125,10 @@ struct PlaylistView: View {
             }
             HStack(spacing: 12) {
                 Button { player.play(tracks) } label: {
-                    Label("Reproducir", systemImage: "play.fill").frame(maxWidth: .infinity)
+                    Label("Play", systemImage: "play.fill").frame(maxWidth: .infinity)
                 }
                 Button { player.play(tracks, shuffle: true) } label: {
-                    Label("Aleatorio", systemImage: "shuffle").frame(maxWidth: .infinity)
+                    Label("Shuffle", systemImage: "shuffle").frame(maxWidth: .infinity)
                 }
             }
             .font(.body.weight(.semibold))
@@ -136,7 +142,7 @@ struct PlaylistView: View {
 
     private var subtitle: String {
         let minutes = Int(tracks.compactMap(\.duration).reduce(0, +) / 60)
-        return "Playlist · \(tracks.count) canciones · \(minutes) min"
+        return "Playlist · \(tracks.count) songs · \(minutes) min"
     }
 
     @ViewBuilder private var downloadButton: some View {
@@ -145,7 +151,7 @@ struct PlaylistView: View {
         case .done where isSaved:
             Menu {
                 Button(role: .destructive) { downloads.delete(playlistId: playlist.id) } label: {
-                    Label("Eliminar descarga", systemImage: "trash")
+                    Label("Delete download", systemImage: "trash")
                 }
             } label: {
                 Image(systemName: "arrow.down.circle.fill")
@@ -182,7 +188,7 @@ struct AddToPlaylistView: View {
             List {
                 Section {
                     if creating {
-                        TextField("Nombre de la playlist", text: $newName)
+                        TextField("Playlist name", text: $newName)
                             .focused($nameFocused)
                             .submitLabel(.done)
                             .onSubmit { Task { await create() } }
@@ -191,16 +197,16 @@ struct AddToPlaylistView: View {
                             creating = true
                             nameFocused = true
                         } label: {
-                            Label("Nueva playlist", systemImage: "plus")
+                            Label("New playlist", systemImage: "plus")
                         }
                     }
                 }
 
                 if !library.playlists.isEmpty {
-                    Section("Tus playlists") {
+                    Section("Your playlists") {
                         ForEach(library.playlists) { p in
                             Button { Task { await add(to: p) } } label: {
-                                AlbumRow(album: p, subtitle: p.childCount.map { "\($0) canciones" } ?? "Playlist")
+                                AlbumRow(album: p, subtitle: p.childCount.map { "\($0) songs" } ?? "Playlist")
                             }
                             .buttonStyle(.plain)
                         }
@@ -213,13 +219,13 @@ struct AddToPlaylistView: View {
             }
             .disabled(busy)
             .overlay { if busy { ProgressView() } }
-            .navigationTitle(tracks.count == 1 ? "Añadir a playlist" : "Añadir \(tracks.count) canciones")
+            .navigationTitle(tracks.count == 1 ? "Add to playlist" : "Add \(tracks.count) songs")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) { Button("Cancelar") { dismiss() } }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 if creating {
                     ToolbarItem(placement: .confirmationAction) {
-                        Button("Crear") { Task { await create() } }
+                        Button("Create") { Task { await create() } }
                             .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                     }
                 }
