@@ -685,8 +685,6 @@ struct SettingsView: View {
     @AppStorage(AppSettings.normalizeKey) private var normalize = true
     @AppStorage(MusicBrainz.settingKey) private var musicInfo = true
     @AppStorage(Genius.tokenKey) private var geniusToken = ""
-    @AppStorage(MusicAnalysisSettings.enabledKey) private var analysisOn = false
-    @AppStorage(MusicAnalysisSettings.notationKey) private var notation = "letters"
     @AppStorage(AutoDownloadSettings.favoritesKey) private var autoFavorites = true
     @AppStorage(EstimatedWords.settingKey) private var estimateWords = true
     @AppStorage(LyricsTranslation.targetKey) private var translateTarget = "es"
@@ -801,21 +799,6 @@ struct SettingsView: View {
                     Text("Información")
                 } footer: {
                     Text("Toca la portada en el reproductor para ver quién compuso, produjo y tocó en la canción, cuándo salió y el sello. En un álbum, toca su portada para cambiarla por la de otra edición o una de tus fotos: se sube también a Jellyfin (si tu usuario puede editar) y “Original” la regresa. Los datos vienen de musicbrainz.org y coverartarchive.org (bases abiertas y gratuitas): se envían el título, artista y álbum, o los identificadores de MusicBrainz de tus archivos si los tienen. Se guardan en el teléfono para verlos sin conexión.")
-                }
-
-                Section {
-                    Toggle("Tonalidad y acordes", isOn: $analysisOn)
-                    if analysisOn {
-                        Picker("Notación", selection: $notation) {
-                            Text("C, Am").tag("letters")
-                            Text("Do, Lam").tag("solfege")
-                        }
-                        Button("Borrar análisis guardados") { Task { await MusicAnalyzer.shared.clearAll() } }
-                    }
-                } header: {
-                    Text("Análisis musical")
-                } footer: {
-                    Text("Muestra el tempo, la tonalidad y los acordes de tus canciones descargadas en “Info de la canción” (mantén presionada una canción) y sobre la letra (🎸). Lotta los calcula escuchando el audio en tu iPhone, sin internet: tarda unos segundos la primera vez que abres cada canción y luego queda guardado, así que casi no gasta batería. Son aproximados.")
                 }
 
                 Section {

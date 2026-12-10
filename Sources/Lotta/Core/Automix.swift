@@ -175,8 +175,8 @@ enum AutomixDSP {
         return analyze(samples: samples, duration: d.seconds)
     }
 
-    /// Mono float PCM at `rate` (default: Automix's `sampleRate`).
-    static func decode(asset: AVAsset, track: AVAssetTrack, rate: Double = sampleRate) -> [Float]? {
+    /// Mono float PCM at `sampleRate`.
+    private static func decode(asset: AVAsset, track: AVAssetTrack) -> [Float]? {
         guard let reader = try? AVAssetReader(asset: asset) else { return nil }
         let output = AVAssetReaderTrackOutput(track: track, outputSettings: [
             AVFormatIDKey: kAudioFormatLinearPCM,
@@ -185,7 +185,7 @@ enum AutomixDSP {
             AVLinearPCMIsBigEndianKey: false,
             AVLinearPCMIsNonInterleaved: false,
             AVNumberOfChannelsKey: 1,
-            AVSampleRateKey: rate,
+            AVSampleRateKey: sampleRate,
         ])
         output.alwaysCopiesSampleData = false
         guard reader.canAdd(output) else { return nil }
@@ -193,7 +193,7 @@ enum AutomixDSP {
         guard reader.startReading() else { return nil }
 
         var samples: [Float] = []
-        samples.reserveCapacity(Int(rate * 360))
+        samples.reserveCapacity(Int(sampleRate * 360))
         var more = true
         while more {
             autoreleasepool {
